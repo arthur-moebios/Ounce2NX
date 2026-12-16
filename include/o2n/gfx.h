@@ -354,6 +354,9 @@ void o2n_nvn_set_marks(bool on);
    readback and the periodic diagnostic frames (texel copies of the
    runtime's own at the end of each pass, frame capture, screen dump). Boot. */
 void o2n_nvn_set_readback(bool on);
+/* gpu_queue_times (o2n/config.h, a diagnostic, default off): GPU timestamps
+   on every queue in the readback frames, logged with the readback. Boot. */
+void o2n_nvn_set_queue_times(bool on);
 /* gpu_passthrough_test (a diagnostic, default off): the boot GPU bench runs
    (also without diagnostics) and draws through a hardware pass-through
    geometry shader too (nvn_bench.c). Boot. */
