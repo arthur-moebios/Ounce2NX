@@ -2345,6 +2345,7 @@ static bool bisect_shader(NvnShader *s)
 static uint64_t g_skip_keys[O2N_SKIP_MAX];
 static uint32_t g_skip_n, g_skip_logged;
 static uint64_t g_skip_left_out, g_skip_draws_left_out; /* dispatches, draws */
+static uint64_t g_skip_mesh_left_out;                     /* mesh draws */
 static bool g_skip_last; /* draw_ready refused the draw for gpu_skip */
 void o2n_nvn_set_skip(const uint64_t *keys, uint32_t n)
 {
@@ -9831,6 +9832,18 @@ static void mesh_draw(NvnQueueHost *q, const RecMeshDraw *r)
     /* A task shader runs first: its compute form and a sane payload (a
        16-byte header at least, whole words). */
     NvnShader *ts = p->mi.task_i ? p->sh[p->mi.task_i - 1] : NULL;
+    /* gpu_skip: a listed mesh or task shader leaves the mesh draw out, as a
+       listed shader does an ordinary draw (draw_ready) or a dispatch. The
+       mesh program's shaders are compute shaders here, which the graphics
+       stages draw_ready looks at never hold. */
+    if (g_skip_n && (skip_shader(ms) || (ts && skip_shader(ts)))) {
+        if (g_skip_mesh_left_out++ == 0) {
+            O2N_INFO("NVN: gpu_skip: the first mesh draw with a listed mesh or task shader (mesh "
+                     "shader %016lx) is left out",
+                     (unsigned long)ms->key);
+        }
+        return;
+    }
     if (ts && (!ts->task || p->mi.t_payload < 16u || (p->mi.t_payload & 3u) ||
                !p->mi.t_threads)) {
         mesh_skip(q, p, "its task shader's compute form is not in the pack");
