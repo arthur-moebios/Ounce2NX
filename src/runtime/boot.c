@@ -1746,6 +1746,10 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
              "3600",
              O2N_GAME_INFO_NAME, gi->stall_samples_bad_line);
     }
+    if (gi->memory_budget_bad_line) {
+        FAIL("%s line %u: memory_game_budget_mib must be MiB, 0 or 512 to 16384",
+             O2N_GAME_INFO_NAME, gi->memory_budget_bad_line);
+    }
     if (gi->stall_dump_bad_line) {
         FAIL("%s line %u: stall_dump must be '<module>+0x<offset> x<19..28><steps>:0x<size>' "
              "(include/o2n/peek.h), at most %u lines",
@@ -2735,6 +2739,13 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
         if (!o2n_commit_start((uint64_t)gi->lazy_heap_mib << 20, shift, gi->lazy_alias)) {
             O2N_ERR("lazy memory is not available; the game gets the real heap");
         } else {
+            /* The budget works on lazy memory's answers (gate.c lazy_info). */
+            g_o2n_gate.own_budget = (uint64_t)gi->memory_budget_mib << 20;
+            if (gi->memory_budget_mib) {
+                O2N_INFO("%s: memory_game_budget_mib %u: the game is told of no more free "
+                         "memory than that less what it maps itself",
+                         O2N_GAME_INFO_NAME, gi->memory_budget_mib);
+            }
             if (gi->zalias_probe) {
                 o2n_zalias_probe();
             }
