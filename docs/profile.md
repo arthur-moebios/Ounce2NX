@@ -10,6 +10,7 @@ games/<folder>/
 ├─ patches/*.ini      patches and option sets, read in name order
 ├─ asm/*.s            cave code, turned into patches/*.ini (optional)
 ├─ custom_shaders/    replacement shaders (optional)
+├─ shaders.ini        how the shader pack is built (optional)
 ├─ local.ini          your paths (git-ignored)
 └─ copied.json        what the desktop app copied (git-ignored)
 ```
@@ -146,6 +147,24 @@ scene_fxaa = @aa:fxaa on
 
 If the game also has an anti-aliasing pass of its own, patch it off in the
 same choice, so the two don't both run.
+
+## Shader pack settings
+
+`shaders.ini` in the profile folder holds what the game's shader pack needs
+beyond the defaults, so a plain `o2n_shbuild.py --profile` build makes the
+pack the game runs with. `name = value` lines; `#` starts a comment.
+
+- `gfx_scratch_max = 0xe000` is o2n_shbuild.py's `--gfx-scratch-max`. Use
+  it when the game stops at boot because the pack holds a few graphics
+  shaders with a large scratch need that the game never draws: the runtime
+  reserves scratch for the largest one before the game sizes its heap.
+- `maxregs = <file>` names a file in the profile folder with `<key>
+  <registers>` lines, as `--maxregs`: those shaders get fewer registers,
+  so more of them run at once.
+
+The command line's options win over the file's. An unknown name stops the
+build with the file and line. The desktop app's Shader pack step reads the
+file too.
 
 ## Several updates
 
