@@ -804,8 +804,11 @@ typedef struct {
     uint8_t depth_clamp;
     /* SetRenderEnableConditional: the 3D engine's condition mode (3 or 4;
        0 none) and its counters' address, set again at each list's start
-       and taken off at its end (nvn_dk.c replay_list). */
+       and taken off at its end (nvn_dk.c replay_list). With cond_draws
+       (gpu_render_condition draws) it is not held on the GPU: it is set
+       around each of the game's draws and clears only (nvn_dk.c rc_begin). */
     uint8_t cond_mode;
+    uint8_t cond_draws;
     uint64_t cond_addr;
     /* NVN2 SetProvokingVertexMode: 0 as the polygon state says, 1 the first
        vertex, 2 the last (nvn_dk.c rast_bind). */

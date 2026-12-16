@@ -647,14 +647,14 @@ def read_command_min(path):
 
 
 def read_render_condition(path):
-    """The profile's 'gpu_render_condition = on|off|alternate' value, or None."""
+    """The profile's 'gpu_render_condition = on|off|alternate|draws' value, or None."""
     lines = read_key_lines(path, "gpu_render_condition")
     if not lines:
         return None
     at, v = lines[-1]
     v = v.strip()
-    if v not in ("on", "off", "alternate"):
-        die("%s: gpu_render_condition must be on, off or alternate" % at)
+    if v not in ("on", "off", "alternate", "draws"):
+        die("%s: gpu_render_condition must be on, off, alternate or draws" % at)
     return v
 
 

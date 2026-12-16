@@ -12620,13 +12620,66 @@ void o2nCmdBufSetRenderCondition(DkCmdBuf obj, DkGpuAddr addr, uint32_t mode);
    conditions reach the GPU. Off, a condition draws always. */
 static uint32_t g_render_cond_mode;
 static bool g_render_cond = true;
-/* Conditions the game set since the last frame pacing summary. */
-static uint64_t g_rc_sets;
+/* Conditions the game set since the last frame pacing summary, and the
+   game's draws and clears sent under one with gpu_render_condition draws. */
+static uint64_t g_rc_sets, g_rc_draws;
 
 void o2n_nvn_set_render_cond(uint32_t mode)
 {
     g_render_cond_mode = mode;
     g_render_cond = mode != O2N_RENDER_COND_OFF;
+}
+
+/* Where the game's condition goes on the GPU. By default it is set when the
+   game sets it and held there until SetRenderEnable or the next condition
+   (and again at each list's start, replay_list). The condition then also
+   covers the runtime's own work sent through the 3D engine in between,
+   which NVN's conditional rendering never covers: a clear the runtime makes
+   for ClearTexture of 3D slices is skipped while the copies after it still
+   run, and deko3d's PushData writes through the 3D engine's inline-to-memory
+   methods (ClearBuffer's first 4 KiB, for one). In the fork the condition
+   held this way lost such a write, the one that zeroes a buffer a later
+   compute step reads: a GPU page fault at gameplay start in Zelda: Ocarina
+   of Time (EVT126). With gpu_render_condition draws the condition is kept
+   here instead and put on the GPU only around each of the game's draws and
+   clears (rc_begin, rc_end), back to always in between, so the runtime's
+   own work always runs (EVT127: the fault went and the picture was
+   right). */
+static bool rc_per_draw(void)
+{
+    return g_render_cond_mode == O2N_RENDER_COND_DRAWS;
+}
+
+/* Right before one of the game's draws or clears: its condition on the GPU,
+   if one is kept for each draw; rc_end right after sets the enable back to
+   always. */
+static inline bool rc_begin(NvnQueueHost *q)
+{
+    NvnReplayState *rs = &q->rs;
+    if (!rs->cond_mode || !rs->cond_draws) {
+        return false;
+    }
+    o2nCmdBufSetRenderCondition(q->cb, rs->cond_addr, rs->cond_mode);
+    g_rc_draws++;
+    return true;
+}
+
+static inline void rc_end(NvnQueueHost *q, bool on)
+{
+    if (on) {
+        o2nCmdBufSetRenderCondition(q->cb, 0, 1);
+    }
+}
+
+/* The condition in force ends (SetRenderEnable, a new condition, or
+   gpu_render_condition off): a held one is taken off the GPU. */
+static void rc_end_cond(DkCmdBuf cb, NvnReplayState *rs)
+{
+    if (rs->cond_mode && !rs->cond_draws) {
+        o2nCmdBufSetRenderCondition(cb, 0, 1);
+    }
+    rs->cond_mode = 0;
+    rs->cond_draws = 0;
 }
 
 /* deko3d 0.5.0's dkCmdBufCopyImage reads its source from the view's first
@@ -13138,6 +13191,7 @@ static void multi_draw_count(NvnQueueHost *q, const RecMultiDraw *r)
         if (idx) {
             dkCmdBufBindIdxBuffer(cb, (DkIdxFormat)r->type, r->ib);
         }
+        bool rc = rc_begin(q);
         for (uint32_t c = 0, nc = FOLD_COPIES(&q->rs); c < nc; c++) {
             fold_copy(q, c);
             if (idx) {
@@ -13146,6 +13200,7 @@ static void multi_draw_count(NvnQueueHost *q, const RecMultiDraw *r)
                 dkCmdBufDrawIndirect(cb, (DkPrimitive)r->prim, a);
             }
         }
+        rc_end(q, rc);
     }
 }
 
@@ -13287,27 +13342,31 @@ static void state_op(NvnQueueHost *q, const RecWords *r)
     }
     case ST_RENDER_ENABLE:
         rs->render_off = w1 == 0;
-        if (rs->cond_mode) {
-            rs->cond_mode = 0;
-            o2nCmdBufSetRenderCondition(cb, 0, 1);
-        }
+        rc_end_cond(cb, rs);
         break;
     case ST_RENDER_COND:
         g_rc_sets++;
         if (!g_render_cond) {
             /* Off: draws always (a condition set while it was on ends). */
             rs->render_off = 0;
-            if (rs->cond_mode) {
-                rs->cond_mode = 0;
-                o2nCmdBufSetRenderCondition(cb, 0, 1);
-            }
+            rc_end_cond(cb, rs);
             break;
         }
         if (r->n >= 4) {
+            /* Held on the GPU from here (replacing the one held before), or
+               kept for rc_begin to set around each of the game's draws and
+               clears (rc_per_draw). */
+            const bool draws = rc_per_draw();
+            if (draws) {
+                rc_end_cond(cb, rs);
+            }
             rs->cond_mode = (uint8_t)(3 + (w1 & 1));
             rs->cond_addr = (uint64_t)r->words[3] << 32 | r->words[2];
+            rs->cond_draws = draws;
             rs->render_off = 0;
-            o2nCmdBufSetRenderCondition(cb, rs->cond_addr, rs->cond_mode);
+            if (!draws) {
+                o2nCmdBufSetRenderCondition(cb, rs->cond_addr, rs->cond_mode);
+            }
         }
         break;
     case ST_COMPUTE_ENABLE:
@@ -14804,7 +14863,9 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
         if (cs_repeat(rs, v, 7)) {
             break;
         }
+        bool rc = rc_begin(q);
         dkCmdBufClearColor(cb, r->index, r->mask & 0xF, r->rgba);
+        rc_end(q, rc);
         break;
     }
     case OP_CLEAR_DS: {
@@ -14817,8 +14878,10 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
         if (cs_repeat(rs, v, 5)) {
             break;
         }
+        bool rc = rc_begin(q);
         dkCmdBufClearDepthStencil(cb, r->depth_mask != 0, r->depth, (uint8_t)r->stencil_mask,
                                   (uint8_t)r->stencil);
+        rc_end(q, rc);
         break;
     }
     case OP_PROGRAM:
@@ -15049,11 +15112,13 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
             bool up = !rs->fold_n && (g_o2n_gfx.scene_upscale || g_o2n_gfx.scene_fxaa) &&
                       scene_stretch_begin(q, r->count, r->instances, &ss);
             c0_base_instance(cb, rs, r->base_instance);
+            bool rc = rc_begin(q);
             for (uint32_t c = 0, nc = FOLD_COPIES(rs); c < nc; c++) {
                 fold_copy(q, c);
                 dkCmdBufDraw(cb, (DkPrimitive)r->prim, r->count, r->instances, r->first,
                              r->base_instance);
             }
+            rc_end(q, rc);
             vp_scene_draw(&rs->vp[0]);
             if (up) {
                 scene_stretch_end(q, &ss);
@@ -15086,11 +15151,13 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
             note_uncached_buf(r->ib, 2, "index");
             dkCmdBufBindIdxBuffer(cb, (DkIdxFormat)r->type, r->ib);
             c0_base_instance(cb, rs, r->base_instance);
+            bool rc = rc_begin(q);
             for (uint32_t c = 0, nc = FOLD_COPIES(rs); c < nc; c++) {
                 fold_copy(q, c);
                 dkCmdBufDrawIndexed(cb, (DkPrimitive)r->prim, r->count, r->instances, 0,
                                     r->base_vertex, r->base_instance);
             }
+            rc_end(q, rc);
             vp_scene_draw(&rs->vp[0]);
             if (up) {
                 scene_stretch_end(q, &ss);
@@ -15106,10 +15173,12 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
         rs->rt_written = 1;
         if (draw_ready(q, r->prim)) {
             mk_indirect(q, r->indirect);
+            bool rc = rc_begin(q);
             for (uint32_t c = 0, nc = FOLD_COPIES(rs); c < nc; c++) {
                 fold_copy(q, c);
                 dkCmdBufDrawIndirect(cb, (DkPrimitive)r->prim, r->indirect);
             }
+            rc_end(q, rc);
         }
         break;
     }
@@ -15119,10 +15188,12 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
         if (draw_ready(q, r->prim)) {
             mk_indirect(q, r->indirect);
             dkCmdBufBindIdxBuffer(cb, (DkIdxFormat)r->type, r->ib);
+            bool rc = rc_begin(q);
             for (uint32_t c = 0, nc = FOLD_COPIES(rs); c < nc; c++) {
                 fold_copy(q, c);
                 dkCmdBufDrawIndexedIndirect(cb, (DkPrimitive)r->prim, r->indirect);
             }
+            rc_end(q, rc);
         }
         break;
     }
@@ -15759,15 +15830,16 @@ static __attribute__((always_inline)) inline void replay_walk(uint64_t handle, N
 
 /* The records of the list at handle, replayed on queue q. A render
    condition holds only inside the game's lists: the runtime's own work on
-   the queue between them (presenting) always draws. */
+   the queue between them (presenting) always draws. A condition kept for
+   each draw (gpu_render_condition draws) is never left on the GPU. */
 static __attribute__((noinline)) void replay_list(NvnQueueHost *q, uint64_t handle,
                                                   O2nNvnWalk *w)
 {
-    if (q->rs.cond_mode) {
+    if (q->rs.cond_mode && !q->rs.cond_draws) {
         o2nCmdBufSetRenderCondition(q->cb, q->rs.cond_addr, q->rs.cond_mode);
     }
     replay_walk(handle, q, w);
-    if (q->rs.cond_mode) {
+    if (q->rs.cond_mode && !q->rs.cond_draws) {
         o2nCmdBufSetRenderCondition(q->cb, 0, 1);
     }
 }
@@ -18813,13 +18885,21 @@ static void fp_pass_log(uint64_t n)
         }
     }
     if (g_rc_sets || g_render_cond_mode != O2N_RENDER_COND_ON) {
-        O2N_INFO("frame pacing: the game set a render condition %lu.%lu times a frame (its "
-                 "occlusion tests); they %s in these frames (gpu_render_condition %s)",
-                 X10(g_rc_sets * 10 / n),
-                 g_render_cond ? "reached the GPU" : "were left out (everything drawn)",
-                 g_render_cond_mode == O2N_RENDER_COND_ON    ? "on"
-                 : g_render_cond_mode == O2N_RENDER_COND_OFF ? "off"
-                                                             : "alternate");
+        char per[96] = "";
+        if (rc_per_draw()) {
+            snprintf(per, sizeof(per),
+                     ", set around %lu.%lu of the game's draws and clears a frame",
+                     X10(g_rc_draws * 10 / n));
+        }
+        O2N_INFO_LONG("frame pacing: the game set a render condition %lu.%lu times a frame "
+                      "(its occlusion tests); they %s in these frames%s (gpu_render_condition "
+                      "%s)",
+                      X10(g_rc_sets * 10 / n),
+                      g_render_cond ? "reached the GPU" : "were left out (everything drawn)", per,
+                      g_render_cond_mode == O2N_RENDER_COND_ON          ? "on"
+                      : g_render_cond_mode == O2N_RENDER_COND_OFF       ? "off"
+                      : g_render_cond_mode == O2N_RENDER_COND_ALTERNATE ? "alternate"
+                                                                        : "draws");
     }
     if (g_fa_mode != O2N_FRAME_AHEAD_OFF) {
         /* The three ops that settled most. */
@@ -20061,7 +20141,7 @@ static void fp_window_log(void)
     if (g_sync_ahead_mode == O2N_SYNC_AHEAD_ALTERNATE && ALT_FLIP()) {
         g_sync_ahead = !g_sync_ahead;
     }
-    g_rc_sets = 0;
+    g_rc_sets = g_rc_draws = 0;
     if (g_render_cond_mode == O2N_RENDER_COND_ALTERNATE && ALT_FLIP()) {
         g_render_cond = !g_render_cond;
     }

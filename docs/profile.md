@@ -82,7 +82,7 @@ the GPU and timing keys:
 
 | Key | What it does |
 |---|---|
-| `gpu_render_condition = on \| off` | the game's occlusion tests reach the GPU, so hidden objects are not drawn (default `on`) |
+| `gpu_render_condition = on \| off \| draws` | the game's occlusion tests reach the GPU, so hidden objects are not drawn (default `on`; `draws`: see [Conditional rendering](#conditional-rendering)) |
 | `gpu_gs_fold = on \| off` | geometry shaders that only copy a triangle into several layers, such as a shadow map's, run as plain draws, which is much faster (default `on`). It uses the list `shaders.gsfold` the shader build writes next to the pack |
 | `present_pacing = on \| off` | the game starts its next frame later when it would only wait for the screen, so input shows up sooner (default `off`) |
 | `gpu_swapchain_images = game \| 2 \| 3 \| 4` | how many screen images the game gets (default `game`, its own count). Fewer means less input lag, and a late frame shows the last picture once more |
@@ -146,6 +146,30 @@ scene_fxaa = @aa:fxaa on
 
 If the game also has an anti-aliasing pass of its own, patch it off in the
 same choice, so the two don't both run.
+
+## Conditional rendering
+
+A game can make the GPU skip draws and clears unless two counters in memory
+compare as it asks (`nvnCommandBufferSetRenderEnableConditional`), usually
+the results of its occlusion tests. By default the runtime puts the
+condition on the GPU when the game sets it and leaves it there until the
+game ends it. Everything the runtime itself sends through the 3D engine in
+between then follows the condition too, although NVN's conditional
+rendering never covers it: the clears it makes for a `ClearTexture` of 3D
+slices, and memory writes such as a `ClearBuffer`'s first 4 KiB, can be
+skipped while the counters say no.
+
+If a game uses conditional rendering and shows stale buffers, missing
+clears or GPU faults that go away with `gpu_render_condition = off`, try:
+
+```
+gpu_render_condition = draws
+```
+
+The condition then goes on the GPU only around each of the game's draws and
+clears, and is set back to always right after, so the runtime's own work
+always runs. It costs two small commands per draw under a condition. Without
+the line, or with `on`, the condition is held as before.
 
 ## Several updates
 

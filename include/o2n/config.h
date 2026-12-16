@@ -327,7 +327,12 @@ enum { O2N_CLEAR_SKIP_ON = 0, O2N_CLEAR_SKIP_OFF = 1, O2N_CLEAR_SKIP_ALTERNATE =
 enum { O2N_TARGET_BARRIER_ON = 0, O2N_TARGET_BARRIER_OFF = 1, O2N_TARGET_BARRIER_ALTERNATE = 2 };
 enum { O2N_SYNC_AHEAD_OFF = 0, O2N_SYNC_AHEAD_ON = 1, O2N_SYNC_AHEAD_ALTERNATE = 2 };
 enum { O2N_FRAME_AHEAD_OFF = 0, O2N_FRAME_AHEAD_ON = 1, O2N_FRAME_AHEAD_ALTERNATE = 2 };
-enum { O2N_RENDER_COND_ON = 0, O2N_RENDER_COND_OFF = 1, O2N_RENDER_COND_ALTERNATE = 2 };
+enum {
+    O2N_RENDER_COND_ON = 0,
+    O2N_RENDER_COND_OFF = 1,
+    O2N_RENDER_COND_ALTERNATE = 2,
+    O2N_RENDER_COND_DRAWS = 3
+};
 enum { O2N_CACHED_POOLS_UNCACHED = 0, O2N_CACHED_POOLS_CACHED = 1 };
 enum { O2N_DITHER_KEEP = 0, O2N_DITHER_FLAT = 1 };
 enum { O2N_TS_NS = 0, O2N_TS_RAW = 1 };
@@ -595,14 +600,19 @@ typedef struct {
        frame_ahead_bad_line; the boot refuses. */
     uint32_t frame_ahead;
     uint32_t frame_ahead_bad_line;
-    /* gpu_render_condition = on | off | alternate: whether the game's
-       conditional rendering (nvnCommandBufferSetRenderEnableConditional:
-       its occlusion tests) reaches the GPU (O2N_RENDER_COND_*). On by
-       default. Off draws everything, as when the call was not supported:
+    /* gpu_render_condition = on | off | alternate | draws: whether the
+       game's conditional rendering
+       (nvnCommandBufferSetRenderEnableConditional: its occlusion tests)
+       reaches the GPU (O2N_RENDER_COND_*). On by default: the condition is
+       held on the GPU from the game's call to the next one or to
+       SetRenderEnable, so it also covers the runtime's own work in
+       between. Off draws everything, as when the call was not supported:
        to tell whether a picture fault comes from the condition.
        alternate switches with every frame pacing summary, like
-       gpu_barrier_l2. An invalid line sets render_cond_bad_line; the boot
-       refuses. */
+       gpu_barrier_l2. draws is on, but the condition is set on the GPU
+       only around each of the game's draws and clears, and the runtime's
+       own work in between (its memory writes and clears) always runs. An
+       invalid line sets render_cond_bad_line; the boot refuses. */
     uint32_t render_cond;
     uint32_t render_cond_bad_line;
     /* gpu_tiled_cache = off | on | alternate: whether the game's

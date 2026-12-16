@@ -1645,7 +1645,7 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
              gi->sync_ahead_bad_line);
     }
     if (gi->render_cond_bad_line) {
-        FAIL("%s line %u: gpu_render_condition must be on, off or alternate",
+        FAIL("%s line %u: gpu_render_condition must be on, off, alternate or draws",
              O2N_GAME_INFO_NAME, gi->render_cond_bad_line);
     }
     if (gi->tiled_cache_bad_line) {
@@ -2411,10 +2411,13 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
     if (gi->render_cond != O2N_RENDER_COND_ON) {
         O2N_INFO("%s: the game's conditional rendering %s (gpu_render_condition %s)",
                  O2N_GAME_INFO_NAME,
-                 gi->render_cond == O2N_RENDER_COND_OFF
-                     ? "is off: everything is drawn"
+                 gi->render_cond == O2N_RENDER_COND_OFF ? "is off: everything is drawn"
+                 : gi->render_cond == O2N_RENDER_COND_DRAWS
+                     ? "is set on the GPU around each of the game's draws and clears only"
                      : "is on and off in turns (alternate)",
-                 gi->render_cond == O2N_RENDER_COND_OFF ? "off" : "alternate");
+                 gi->render_cond == O2N_RENDER_COND_OFF     ? "off"
+                 : gi->render_cond == O2N_RENDER_COND_DRAWS ? "draws"
+                                                            : "alternate");
     }
     o2n_nvn_set_sync_ahead(gi->sync_ahead);
     if (gi->sync_ahead != O2N_SYNC_AHEAD_OFF) {
