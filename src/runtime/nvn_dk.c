@@ -3923,9 +3923,22 @@ uint64_t o2n_nvn_uncommitted(uint64_t addr, uint64_t size)
 /* Partial blocks made so far (the frame pacing report). */
 static uint64_t g_nvn_blocks_made;
 
+/* texture_own_blocks (o2n/config.h): blocks of a texture's own under
+   texture_size (range_get_tex), how many and their bytes (cut_log). */
+#define NVN_TEX_OWN 0x10000ull
+static bool g_tex_own_on;
+static uint32_t g_tex_own_blocks;
+static uint64_t g_tex_own_bytes;
+
+void o2n_nvn_set_texture_own_blocks(bool on)
+{
+    g_tex_own_on = on;
+}
+
 /* The partial block of pool `slot` that covers [off, off + size), made if no
-   block covers it yet. Service thread. */
-static NvnRange *range_get(uint32_t slot, uint64_t off, uint64_t size)
+   block covers it yet. tex_own: a texture's own block (range_get_tex), over
+   the NVN_TEX_OWN chunks of [off, off + size) only. Service thread. */
+static NvnRange *range_make(uint32_t slot, uint64_t off, uint64_t size, bool tex_own)
 {
     NvnPoolHost *h = &g_nvn.pools[slot - 1];
     if (!size) {
@@ -3958,6 +3971,16 @@ static NvnRange *range_get(uint32_t slot, uint64_t off, uint64_t size)
         return NULL;
     }
     uint64_t lo = w0 << NVN_RANGE_SHIFT, hi = (w1 + 1) << NVN_RANGE_SHIFT;
+    if (tex_own) {
+        /* A texture's own block, over the 64 KiB chunks of its storage only:
+           a 2 MiB window would keep the memory around it mapped for the GPU
+           (the levels it and its neighbours leave out, the gaps between
+           them), and the kernel keeps memory a device maps, so cut_drop
+           could not give it back. Not in the window index: buffers and the
+           game's addresses keep the windows. */
+        lo = off & ~(NVN_TEX_OWN - 1);
+        hi = (off + size + NVN_TEX_OWN - 1) & ~(NVN_TEX_OWN - 1);
+    }
     if (hi > h->size) {
         hi = h->size;
     }
@@ -4008,6 +4031,22 @@ static NvnRange *range_get(uint32_t slot, uint64_t off, uint64_t size)
     o2n_nvn_gpu_span_add(slot, e->gpu, hi - lo, lo);
     e->next = h->ranges;
     h->ranges = e;
+    if (tex_own) {
+        g_nvn_blocks_made++;
+        g_tex_own_blocks++;
+        g_tex_own_bytes += hi - lo;
+        g_blk_ticks += armGetSystemTick() - t0;
+        g_nvn.pool_bytes += hi - lo;
+        if (g_tex_own_blocks <= 4 || !(g_tex_own_blocks & (g_tex_own_blocks - 1))) {
+            O2N_INFO("NVN: memory pool %u: texture block %u over pool offsets 0x%lx..0x%lx "
+                     "(texture_own_blocks); %lu MiB in texture blocks, %lu MiB of lazy memory "
+                     "mapped",
+                     slot, g_tex_own_blocks, (unsigned long)lo, (unsigned long)hi,
+                     (unsigned long)(g_tex_own_bytes >> 20),
+                     (unsigned long)(o2n_commit_bytes(&g_o2n_commit) >> 20));
+        }
+        return e;
+    }
     for (uint64_t w = w0; w <= w1; w++) {
         NvnRange *old = h->win[w];
         if (!old) {
@@ -4032,6 +4071,28 @@ static NvnRange *range_get(uint32_t slot, uint64_t off, uint64_t size)
                  (unsigned long)(o2n_commit_bytes(&g_o2n_commit) >> 20));
     }
     return e;
+}
+
+static NvnRange *range_get(uint32_t slot, uint64_t off, uint64_t size)
+{
+    return range_make(slot, off, size, false);
+}
+
+/* A texture's block. With texture_own_blocks and texture_size, a block of
+   its own over its chunks in a pool of lazy memory the CPU fills, so the
+   levels it leaves out can go (cut_drop); a window otherwise.
+   Each deko3d block costs some of the GPU driver's memory and time to make,
+   so this is a choice: one block per texture in a pool the CPU cannot touch
+   (render targets and UI images, over 600 in one frame of one game) froze
+   the console for good, which is why those pools keep their windows. */
+static NvnRange *range_get_tex(uint32_t slot, uint64_t off, uint64_t size)
+{
+    NvnPoolHost *h = &g_nvn.pools[slot - 1];
+    bool tex_own = g_tex_own_on && o2n_nvn_texture_size() &&
+                   !(h->flags & (NVN_POOL_SHADER_CODE | NVN_POOL_COMPRESSIBLE |
+                                 NVN_POOL_VIRTUAL | NVN_POOL_PHYSICAL | NVN_POOL_CPU_NO_ACCESS)) &&
+                   o2n_commit_inside(&g_o2n_commit, (uint64_t)(uintptr_t)h->cpu);
+    return range_make(slot, off, size, tex_own);
 }
 
 /* GPU ranges that went, the newest last: blocks that went with their
@@ -5192,6 +5253,10 @@ static void cut_log(void)
              (unsigned long)(__atomic_load_n(&g_cut_bytes, __ATOMIC_RELAXED) >> 20),
              (unsigned long)(__atomic_load_n(&g_cut_given, __ATOMIC_RELAXED) >> 20),
              __atomic_load_n(&g_cut_refused, __ATOMIC_RELAXED), g_cut_over);
+    if (g_tex_own_on) {
+        O2N_INFO("memory: %u texture blocks of their own so far, %lu MiB (texture_own_blocks)",
+                 g_tex_own_blocks, (unsigned long)(g_tex_own_bytes >> 20));
+    }
 }
 
 static void top_log(void)
@@ -5636,7 +5701,7 @@ static uint32_t tex_init(NvnCall *c)
     } else {
         /* Partial blocks, also in a shader code pool (its whole-pool
            address only names shaders). */
-        NvnRange *e = range_get(h->pool, ioff, isize);
+        NvnRange *e = range_get_tex(h->pool, ioff, isize);
         if (e) {
             mb = e->mb;
             moff = ioff - e->lo;
