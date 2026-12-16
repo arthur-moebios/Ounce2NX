@@ -6994,7 +6994,12 @@ static void put_words(O2nNvnCmd *c, uint32_t op, int n, const void *w, uint32_t 
 /* NVN2 push constants: (command buffer, block, byte offset, size, data), as
    games call it (an upscaler may push the size of its target and two
    rectangles). The bytes go into block `block` of the graphics stages' or of
-   compute's group (RecPush). */
+   compute's group (RecPush). The block is a 32-bit argument and the offset
+   a 64-bit one: Ocarina of Time pushes its upscaling passes' 0x74 bytes as
+   (cmd, 0, 0, 0x74, data) with the block in w1 and the offset in x2
+   (main+0x14e40bc). The bits above a 32-bit argument are not defined, so
+   read as 64 bits a block could come out past the 8 and its push be
+   dropped. */
 static void *put_defer(O2nNvnCmd *c, uint32_t op, size_t payload, size_t at, size_t n,
                        const void *src);
 
@@ -7024,26 +7029,26 @@ static void push_const(O2nNvnCmd *c, uint16_t compute, uint64_t block, uint64_t 
     }
 }
 
-static void nvnCommandBufferPushGraphicsConstants(O2nNvnCmd *c, uint64_t block, uint64_t off,
+static void nvnCommandBufferPushGraphicsConstants(O2nNvnCmd *c, uint32_t block, uint64_t off,
                                                   uint64_t n, const void *data)
 {
     push_const(c, 0, block, off, n, data, false);
 }
 
-static void nvnCommandBufferPushGraphicsConstantsDeferred(O2nNvnCmd *c, uint64_t block,
+static void nvnCommandBufferPushGraphicsConstantsDeferred(O2nNvnCmd *c, uint32_t block,
                                                           uint64_t off, uint64_t n,
                                                           const void *data)
 {
     push_const(c, 0, block, off, n, data, true);
 }
 
-static void nvnCommandBufferPushComputeConstants(O2nNvnCmd *c, uint64_t block, uint64_t off,
+static void nvnCommandBufferPushComputeConstants(O2nNvnCmd *c, uint32_t block, uint64_t off,
                                                  uint64_t n, const void *data)
 {
     push_const(c, 1, block, off, n, data, false);
 }
 
-static void nvnCommandBufferPushComputeConstantsDeferred(O2nNvnCmd *c, uint64_t block,
+static void nvnCommandBufferPushComputeConstantsDeferred(O2nNvnCmd *c, uint32_t block,
                                                          uint64_t off, uint64_t n,
                                                          const void *data)
 {
