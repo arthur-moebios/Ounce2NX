@@ -147,6 +147,26 @@ scene_fxaa = @aa:fxaa on
 If the game also has an anti-aliasing pass of its own, patch it off in the
 same choice, so the two don't both run.
 
+## Buffers without GPU memory when memory runs out
+
+When a game's memory pool has no room left for a buffer's GPU block, the
+buffer reads a shared, zeroed 8 MiB stand-in block instead of address 0
+(the game's drawing with it is wrong, but the GPU does not fault). That
+block is made at the first such buffer. If memory is already gone by then,
+it cannot be made, and the buffer gets address 0 and a GPU page fault; a
+later buffer tries again. If a game's log shows "the stand-in block for
+buffers without GPU memory failed", this line makes the block when the game
+makes its queues, while memory is still free:
+
+```
+gpu_standin_early = on
+```
+
+The game then holds those 8 MiB from the start, also when no buffer ever
+needs them, so use it only for a game that runs that low. Without the line,
+or with `gpu_standin_early = off`, the block is made at the first need, as
+before.
+
 ## Several updates
 
 A profile can cover more than one update of a game. Each update gets a

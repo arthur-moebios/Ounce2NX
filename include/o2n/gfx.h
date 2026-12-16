@@ -369,6 +369,10 @@ void o2n_nvn_set_present_wait(bool game);
    list for the queue's own earlier work. Never for a queue whose last
    list waits for an event: another queue's later list may signal it. Boot. */
 void o2n_nvn_set_serialize(uint32_t mode);
+/* gpu_standin_early: the stand-in block for buffers without GPU memory is
+   also made when the game makes its queues after it sized its heap. Boot,
+   before the game makes its queues. */
+void o2n_nvn_set_standin_early(bool on);
 /* gpu_zcull (a diagnostic): 0 every game queue gets a zcull context, 1 the
    first only, 2 none. Boot, before the game makes its queues. */
 void o2n_nvn_set_zcull(uint32_t mode);

@@ -1746,6 +1746,10 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
              "3600",
              O2N_GAME_INFO_NAME, gi->stall_samples_bad_line);
     }
+    if (gi->standin_early_bad_line) {
+        FAIL("%s line %u: gpu_standin_early must be off or on", O2N_GAME_INFO_NAME,
+             gi->standin_early_bad_line);
+    }
     if (gi->stall_dump_bad_line) {
         FAIL("%s line %u: stall_dump must be '<module>+0x<offset> x<19..28><steps>:0x<size>' "
              "(include/o2n/peek.h), at most %u lines",
@@ -2563,6 +2567,12 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
                      ? "alternate (the barrier at a change of render targets the game put none "
                        "before goes on and off at every frame pacing summary)"
                      : "off (no barrier at a change of render targets the game put none before)");
+    }
+    o2n_nvn_set_standin_early(gi->standin_early != 0);
+    if (gi->standin_early) {
+        O2N_INFO("%s: gpu_standin_early: the stand-in block for buffers without GPU memory is "
+                 "made with the game's queues, after it sized its heap",
+                 O2N_GAME_INFO_NAME);
     }
     if (gi->zcull) {
         o2n_nvn_set_zcull(gi->zcull);

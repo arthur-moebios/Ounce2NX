@@ -900,6 +900,16 @@ typedef struct {
     bool scene_fxaa;
     uint32_t scene_fxaa_opt;
     uint32_t scene_fxaa_bad_line;
+    /* gpu_standin_early = off | on (off): when the stand-in block for
+       buffers that get no GPU memory (8 MiB, nvn_dk.c standin_make) is
+       made. off: at the first buffer that needs it, as before; a failure is
+       tried again at a later need. on: also when the game makes its queues
+       after it sized its heap (lazy memory), while memory is still free, so
+       a game that runs out of memory later still has it; it then holds the
+       8 MiB from its first queue on, needed or not. An invalid line sets
+       standin_early_bad_line; the boot refuses. */
+    uint32_t standin_early;
+    uint32_t standin_early_bad_line;
 } O2nGameInfo;
 
 /* False if the file is missing or has no valid title_id. */

@@ -1613,6 +1613,14 @@ bool o2n_game_info_load(O2nGameInfo *gi, const char *path)
             } else if (!gi->scene_fxaa_bad_line) {
                 gi->scene_fxaa_bad_line = lineno;
             }
+        } else if (strcmp(key, "gpu_standin_early") == 0) {
+            static const char *const k_se[] = {"off", "on"};
+            int i2 = lookup(val, k_se, 2);
+            if (i2 >= 0) {
+                gi->standin_early = (uint32_t)i2;
+            } else if (!gi->standin_early_bad_line) {
+                gi->standin_early_bad_line = lineno;
+            }
         } else if (strcmp(key, "shader_swap") == 0) {
             if (gi->shader_swap_count < O2N_SHADER_SWAP_MAX &&
                 parse_shader_swap(gi, val, &gi->shader_swap[gi->shader_swap_count])) {

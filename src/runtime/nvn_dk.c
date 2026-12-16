@@ -4734,28 +4734,64 @@ static uint64_t range_gpu(uint32_t slot, uint64_t off, uint64_t size, bool data)
    and every later submit is lost. Such buffers share one zeroed stand-in
    block instead: the GPU reads zeros (or another stand-in buffer's data),
    its writes there are lost, and what the game writes on the CPU never
-   reaches the GPU. Made from the GPU arena at the first need. */
+   reaches the GPU.
+   It used to be made once, at the first need, and never tried again: a
+   first need while free memory was at 0 left every later buffer without
+   room at address 0 (a GPU page fault). A failure is now tried again at a
+   need STANDIN_RETRY_MS or more later, and with gpu_standin_early it is
+   made when the game's queues are made after it sized its heap, while
+   memory is still free (queue_init). */
 #define STANDIN_SIZE (8u << 20) /* the largest buffer it stands in for */
+#define STANDIN_RETRY_MS 2000u
 static DkMemBlock g_standin;
-static bool g_standin_tried;
+static uint32_t g_standin_fails;
+static uint64_t g_standin_next; /* system tick of the next try after a failure */
 static uint32_t g_standin_uses;
+static bool g_standin_early; /* gpu_standin_early (o2n_nvn_set_standin_early) */
 
-/* The stand-in block's GPU address, made at the first call; 0 if that failed. */
+void o2n_nvn_set_standin_early(bool on)
+{
+    g_standin_early = on;
+}
+
+/* Makes the stand-in block unless it is there or a failure was too recent
+   (when: for the log). Service thread. */
+static bool standin_make(const char *when)
+{
+    if (g_standin) {
+        return true;
+    }
+    const uint64_t now = armGetSystemTick();
+    if (g_standin_fails && now < g_standin_next) {
+        return false;
+    }
+    DkMemBlockMaker mm;
+    dkMemBlockMakerDefaults(&mm, g_nvn.dev, STANDIN_SIZE);
+    mm.flags = DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached;
+    g_standin = memblock_create(&mm);
+    if (g_standin) {
+        memset(dkMemBlockGetCpuAddr(g_standin), 0, STANDIN_SIZE);
+        if (g_standin_early || g_standin_fails) {
+            O2N_INFO("NVN: the stand-in block for buffers without GPU memory (%u MiB) made %s%s",
+                     STANDIN_SIZE >> 20, when, g_standin_fails ? " after failed tries" : "");
+        }
+        return true;
+    }
+    const uint32_t n = ++g_standin_fails;
+    g_standin_next = now + armNsToTicks((uint64_t)STANDIN_RETRY_MS * 1000000ull);
+    if (n <= 8 || (n & (n - 1)) == 0) {
+        O2N_ERR("NVN: the stand-in block for buffers without GPU memory failed (%s; failure %u); "
+                "tried again at a need %u ms or more later",
+                when, n, STANDIN_RETRY_MS);
+    }
+    return false;
+}
+
+/* The stand-in block's GPU address, made now if it is not there (as
+   standin_make allows); 0 if that failed. */
 static uint64_t standin_block(void)
 {
-    if (!g_standin_tried) {
-        g_standin_tried = true;
-        DkMemBlockMaker mm;
-        dkMemBlockMakerDefaults(&mm, g_nvn.dev, STANDIN_SIZE);
-        mm.flags = DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached;
-        g_standin = memblock_create(&mm);
-        if (g_standin) {
-            memset(dkMemBlockGetCpuAddr(g_standin), 0, STANDIN_SIZE);
-        } else {
-            O2N_ERR("NVN: the stand-in block for buffers without GPU memory failed");
-        }
-    }
-    return g_standin ? dkMemBlockGetGpuAddr(g_standin) : 0;
+    return standin_make("at a buffer's need") ? dkMemBlockGetGpuAddr(g_standin) : 0;
 }
 
 static uint64_t standin_gpu(uint32_t slot, uint64_t off, uint64_t size)
@@ -6608,6 +6644,11 @@ static uint32_t queue_init(uint32_t slot, uint32_t flags)
     qm.perWarpScratchMemorySize = scratch;
     qm.commandMemorySize = main_taken ? SMALL_QUEUE_CMDMEM : QUEUE_CMDMEM;
     qm.flushThreshold = qm.commandMemorySize;
+    /* gpu_standin_early: the stand-in block while memory is free, once the
+       game has sized its heap (standin_make). */
+    if (g_standin_early && __atomic_load_n(&g_o2n_commit.limit, __ATOMIC_ACQUIRE) != 0) {
+        (void)standin_make("when the game's queues were made, after it sized its heap");
+    }
     if (g_zcull == 2 || (g_zcull == 1 && main_taken)) {
         qm.flags |= DkQueueFlags_DisableZcull;
     }
@@ -17489,7 +17530,8 @@ static uint32_t device_reset(void)
         dkMemBlockDestroy(g_standin);
         g_standin = NULL;
     }
-    g_standin_tried = false;
+    g_standin_fails = 0;
+    g_standin_next = 0;
     if (g_probe_grid) {
         dkMemBlockDestroy(g_probe_grid);
         g_probe_grid = NULL;
