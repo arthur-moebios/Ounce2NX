@@ -853,6 +853,17 @@ def read_max_aniso(path, opts):
     return ([plain] if plain else []) + ["@%s %s" % kv for kv in by_opt.items()]
 
 
+def read_used_trim(path):
+    """The profile's 'memory_used_trim_mib = <MiB>' value (0 to 64), or None."""
+    lines = read_key_lines(path, "memory_used_trim_mib")
+    if not lines:
+        return None
+    at, v = lines[-1]
+    if not v.isdigit() or int(v) > 64:
+        die("%s: memory_used_trim_mib must be MiB, 0 to 64" % at)
+    return int(v)
+
+
 def read_scene_fxaa(path, opts):
     """The profile's one 'scene_fxaa = [@<option>] on' line for game.ini (an
     option must be declared above), or None."""
@@ -1660,6 +1671,11 @@ def ini_text(profile):
                  "# their option is on (docs/profile.md).\n")
         info += "".join("gpu_max_anisotropy = %s\n" % v for v in aniso)
         print("game.ini: gpu_max_anisotropy = %s" % ", ".join(aniso))
+    ut = read_used_trim(profile)
+    if ut is not None:
+        info += ("# MiB off the used and total memory the game is told of (docs/profile.md).\n"
+                 "memory_used_trim_mib = %d\n" % ut)
+        print("game.ini: memory_used_trim_mib = %d" % ut)
     fxaa = read_scene_fxaa(profile, options)
     if fxaa:
         info += ("# FXAA on the DLSS stand-in's input, with an option only while it is on\n"
