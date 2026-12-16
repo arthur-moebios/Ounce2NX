@@ -1749,6 +1749,10 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
         FAIL("%s line %u: gpu_mesh_cull must be on or off", O2N_GAME_INFO_NAME,
              gi->mesh_cull_bad_line);
     }
+    if (gi->mesh_cond_bad_line) {
+        FAIL("%s line %u: gpu_mesh_cond must be on or off", O2N_GAME_INFO_NAME,
+             gi->mesh_cond_bad_line);
+    }
     if (gi->skip_bad_line) {
         FAIL("%s line %u: gpu_skip takes 16-digit shader keys (64 in all)", O2N_GAME_INFO_NAME,
              gi->skip_bad_line);
@@ -2624,6 +2628,15 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
         O2N_INFO("%s: mesh draws drop their primitives with a vertex at an all-zero or not "
                  "finite position (gpu_mesh_cull on)",
                  O2N_GAME_INFO_NAME);
+    }
+    o2n_nvn_set_mesh_cond(gi->mesh_cond != 0);
+    if (gi->mesh_cond && gi->mesh_task_args) {
+        O2N_INFO("%s: task-fed mesh draws under the game's render condition launch their mesh "
+                 "workgroups only when it holds (gpu_mesh_cond on)",
+                 O2N_GAME_INFO_NAME);
+    } else if (gi->mesh_cond) {
+        O2N_ERR("%s: gpu_mesh_cond needs gpu_mesh_task_args, which is off: it does nothing",
+                O2N_GAME_INFO_NAME);
     }
     if (gi->skip_n) {
         o2n_nvn_set_skip(gi->skip, gi->skip_n);

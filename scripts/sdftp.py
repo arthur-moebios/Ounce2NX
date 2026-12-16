@@ -1702,6 +1702,11 @@ def ini_text(profile):
         info += ("# Whether mesh primitives with a vertex at a zero or not finite position\n"
                  "# are dropped (docs/profile.md).\ngpu_mesh_cull = %s\n" % mc)
         print("game.ini: gpu_mesh_cull = %s" % mc)
+    mco = read_choice(profile, "gpu_mesh_cond", ("off", "on"))
+    if mco:
+        info += ("# Whether a mesh draw the game's condition rejects launches no mesh\n"
+                 "# workgroups (docs/profile.md).\ngpu_mesh_cond = %s\n" % mco)
+        print("game.ini: gpu_mesh_cond = %s" % mco)
     for key, choices in CHOICE_KEYS:
         v = read_choice(profile, key, choices)
         if v:

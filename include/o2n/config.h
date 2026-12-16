@@ -929,6 +929,14 @@ typedef struct {
        mesh_cull_bad_line; the boot refuses. */
     uint32_t mesh_cull;
     uint32_t mesh_cull_bad_line;
+    /* gpu_mesh_cond = off | on (off: a task-fed mesh draw under the game's
+       render condition runs its tasks and mesh workgroups whatever the
+       condition says; only its final draw follows it). on, with
+       gpu_mesh_task_args on: its tasks get room to run only when the
+       condition holds, so a rejected draw launches no mesh workgroups. An
+       invalid line sets mesh_cond_bad_line; the boot refuses. */
+    uint32_t mesh_cond;
+    uint32_t mesh_cond_bad_line;
 } O2nGameInfo;
 
 /* False if the file is missing or has no valid title_id. */

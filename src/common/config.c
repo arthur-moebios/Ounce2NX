@@ -1503,6 +1503,13 @@ bool o2n_game_info_load(O2nGameInfo *gi, const char *path)
             } else if (!gi->mesh_cull_bad_line) {
                 gi->mesh_cull_bad_line = lineno;
             }
+        } else if (strcmp(key, "gpu_mesh_cond") == 0) {
+            int i2 = lookup(val, k_onoff, 2);
+            if (i2 >= 0) {
+                gi->mesh_cond = (uint32_t)i2;
+            } else if (!gi->mesh_cond_bad_line) {
+                gi->mesh_cond_bad_line = lineno;
+            }
         } else if (strcmp(key, "gpu_skip") == 0) {
             if (!o2n_bisect_add_keys(val, gi->skip, &gi->skip_n, 64) && !gi->skip_bad_line) {
                 gi->skip_bad_line = lineno;
