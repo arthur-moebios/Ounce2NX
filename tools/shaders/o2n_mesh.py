@@ -54,6 +54,13 @@ t's payload into its input, k as its workgroup number. Task parameters: 0 first 
 {count, first} (src/runtime/shaders/meshfix_csh.glsl). Mesh parameters, besides those above:
 13 payload words a task, 14 tasks.
 
+gpu_mesh_task_args (src/runtime/nvn_dk.c): with task parameter 1 set, the task wrapper also counts
+its finished workgroups in task parameter 7 (from 0) against task parameter 4 (the workgroups
+dispatched), and the last one writes what meshfix_csh.glsl would into the mesh parameter block,
+bound at SB_TARGS: the runtime then runs no meshfix between the task and mesh dispatches. With
+parameter 1 clear (the runtime's default) the wrapper does what it did before and never touches
+SB_TARGS.
+
 A dispatch of no mesh workgroups runs one (meshfix_csh.glsl; the draw takes none of its outputs): in
 a task-fed mesh shader that one only writes its primitives' indices as unused ones, without running
 the body on a payload no task wrote.
@@ -79,6 +86,7 @@ STAGE_BANK = {"ts": 26, "ms": 26}  # c[25 + 1]: NVN2's second graphics stage (hu
 # Storage buffer bindings of the wrapper's own buffers (the translator numbers the game's from 0).
 SB_PARAM, SB_VTX, SB_IDX = 13, 14, 15
 SB_TPAY, SB_TMAP = 11, 12  # a task-fed mesh shader's: the tasks' payloads, each workgroup's {task, number}
+SB_TARGS = 12  # a task shader's: the mesh parameter block, for gpu_mesh_task_args
 TASK_COUNT_AT = 4  # the payload header word that holds the mesh workgroups a task launches
 TASK_MAX_LAUNCH = 1024  # more from one task are taken as this many
 SPH = 0x80
@@ -210,6 +218,7 @@ def wrap_task(glsl, i):
 layout (binding = {SB_PARAM}, std430) buffer _o2n_tp {{ uint o2n_tp[]; }};
 layout (binding = {SB_VTX}, std430) writeonly buffer _o2n_tpay {{ uint o2n_tpay[]; }};
 layout (binding = {SB_IDX}, std430) writeonly buffer _o2n_tmap {{ uint o2n_tmap[]; }};
+layout (binding = {SB_TARGS}, std430) buffer _o2n_ta {{ uint o2n_ta[]; }};
 
 void main()
 {{
@@ -242,23 +251,44 @@ void main()
     }}
     memoryBarrierShared();
     barrier();
-    if (n == 0u)
+    if (n != 0u)
     {{
-        return;
-    }}
-    uint base = shared_memory[{base_at}];
-    uint stride = o2n_tp[15];
-    for (uint w = lid; w < {pw}u; w += {threads}u)
-    {{
-        o2n_tpay[t * stride + w] = shared_memory[{out}u + w];
-    }}
-    uint cap = o2n_tp[14];
-    for (uint k = lid; k < n; k += {threads}u)
-    {{
-        if (base + k < cap)
+        uint base = shared_memory[{base_at}];
+        uint stride = o2n_tp[15];
+        for (uint w = lid; w < {pw}u; w += {threads}u)
         {{
-            o2n_tmap[2u * (base + k)] = t;
-            o2n_tmap[2u * (base + k) + 1u] = k;
+            o2n_tpay[t * stride + w] = shared_memory[{out}u + w];
+        }}
+        uint cap = o2n_tp[14];
+        for (uint k = lid; k < n; k += {threads}u)
+        {{
+            if (base + k < cap)
+            {{
+                o2n_tmap[2u * (base + k)] = t;
+                o2n_tmap[2u * (base + k) + 1u] = k;
+            }}
+        }}
+    }}
+    // gpu_mesh_task_args: the last workgroup to finish writes the mesh dispatch's and draw's
+    // arguments (meshfix_csh.glsl's). Its reservation came before its count (the barrier).
+    if (o2n_tp[1] != 0u && lid == 0u)
+    {{
+        memoryBarrierBuffer();
+        if (atomicAdd(o2n_tp[7], 1u) + 1u == max(o2n_tp[4], 1u))
+        {{
+            uint count = atomicAdd(o2n_tp[12], 0u);
+            uint m = min(count, o2n_ta[2]);
+            o2n_ta[0] = o2n_tp[13];
+            o2n_ta[3] = count;
+            o2n_ta[4] = max(m, 1u);
+            o2n_ta[5] = 1u;
+            o2n_ta[6] = 1u;
+            o2n_ta[8] = m * o2n_ta[1];
+            o2n_ta[9] = 1u;
+            o2n_ta[10] = 0u;
+            o2n_ta[11] = 0u;
+            o2n_ta[12] = 0u;
+            memoryBarrierBuffer();
         }}
     }}
 }}
