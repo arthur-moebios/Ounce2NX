@@ -9321,6 +9321,36 @@ static inline void fold_copy(NvnQueueHost *q, uint32_t c)
     }
 }
 
+/* The texture and sampler pools the game set last on any queue: addr,
+   count. A queue's first draw can come before the game set them on that
+   queue (the first game draw of one title, which samples a texture): with
+   no pool bound the GPU reads its texture header from nowhere and the
+   channel traps. Set and read by the replay only. */
+static uint64_t g_last_tex_pool[2], g_last_samp_pool[2];
+
+/* Before a game draw: a queue with no texture or sampler pool yet gets the
+   last one the game set on any queue. */
+static void draw_pools(NvnQueueHost *q, DkCmdBuf cb, NvnReplayState *rs)
+{
+    uint32_t qn = (uint32_t)(q - g_nvn.queues) + 1;
+    if (!rs->tex_pool[0] && g_last_tex_pool[0]) {
+        O2N_INFO("NVN: queue %u draws before the game set a texture pool on it: the last one "
+                 "the game set (0x%lx, %lu entries) is bound",
+                 qn, (unsigned long)g_last_tex_pool[0], (unsigned long)g_last_tex_pool[1]);
+        dkCmdBufBindImageDescriptorSet(cb, g_last_tex_pool[0], (uint32_t)g_last_tex_pool[1]);
+        rs->tex_pool[0] = g_last_tex_pool[0];
+        rs->tex_pool[1] = g_last_tex_pool[1];
+    }
+    if (!rs->samp_pool[0] && g_last_samp_pool[0]) {
+        O2N_INFO("NVN: queue %u draws before the game set a sampler pool on it: the last one "
+                 "the game set (0x%lx, %lu entries) is bound",
+                 qn, (unsigned long)g_last_samp_pool[0], (unsigned long)g_last_samp_pool[1]);
+        dkCmdBufBindSamplerDescriptorSet(cb, g_last_samp_pool[0], (uint32_t)g_last_samp_pool[1]);
+        rs->samp_pool[0] = g_last_samp_pool[0];
+        rs->samp_pool[1] = g_last_samp_pool[1];
+    }
+}
+
 static bool draw_ready(NvnQueueHost *q, uint32_t prim)
 {
     /* A vertex shader, and every bound graphics stage's program loaded.
@@ -15017,6 +15047,8 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
             dkCmdBufBindImageDescriptorSet(cb, r->addr, r->n);
             rs->tex_pool[0] = r->addr;
             rs->tex_pool[1] = r->n;
+            g_last_tex_pool[0] = r->addr;
+            g_last_tex_pool[1] = r->n;
         }
         break;
     }
@@ -15026,11 +15058,14 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
             dkCmdBufBindSamplerDescriptorSet(cb, r->addr, r->n);
             rs->samp_pool[0] = r->addr;
             rs->samp_pool[1] = r->n;
+            g_last_samp_pool[0] = r->addr;
+            g_last_samp_pool[1] = r->n;
         }
         break;
     }
     case OP_DRAW: {
         const RecDraw *r = pl;
+        draw_pools(q, cb, rs);
         rs->rt_written = 1;
         bool ready = draw_ready(q, r->prim);
         if (!ready && g_skip_last && g_skip_logged < 8) {
@@ -15066,6 +15101,7 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
     }
     case OP_DRAW_IDX: {
         const RecDrawIdx *r = pl;
+        draw_pools(q, cb, rs);
         rs->rt_written = 1;
         bool ready = draw_ready(q, r->prim);
         if (!ready && g_skip_last && g_skip_logged < 8) {
@@ -15103,6 +15139,7 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
     }
     case OP_DRAW_INDIRECT: {
         const RecDrawIndirect *r = pl;
+        draw_pools(q, cb, rs);
         rs->rt_written = 1;
         if (draw_ready(q, r->prim)) {
             mk_indirect(q, r->indirect);
@@ -15115,6 +15152,7 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
     }
     case OP_DRAW_IDX_INDIRECT: {
         const RecDrawIndirect *r = pl;
+        draw_pools(q, cb, rs);
         rs->rt_written = 1;
         if (draw_ready(q, r->prim)) {
             mk_indirect(q, r->indirect);
@@ -15595,6 +15633,7 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
         event_op(q, pl);
         break;
     case OP_MULTI_DRAW_COUNT:
+        draw_pools(q, cb, rs);
         rs->rt_written = 1;
         multi_draw_count(q, pl);
         break;
