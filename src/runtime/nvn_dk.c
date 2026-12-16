@@ -411,6 +411,28 @@ static bool side_free(void *p)
 
 static uint64_t g_dk_allocs; /* deko3d allocations that succeeded */
 
+/* Memory from the runtime heap, or from the GPU arena when the heap has no
+   room. The runtime heap is fixed (O2N_LAUNCHER_HEAP) and, after long play,
+   can be full or left in holes too small for a request: it never gets
+   smaller. A failed deko3d allocation fails the object deko3d was making,
+   and a failed shader read leaves the shader out. dk_free takes back both
+   kinds. */
+static uint64_t g_heap_spills;
+
+static void *heap_or_arena(size_t align, size_t size)
+{
+    void *p = memalign(align < 16 ? 16 : align, size);
+    if (!p && (p = arena_alloc(align, size)) != NULL) {
+        const uint64_t n = __atomic_add_fetch(&g_heap_spills, 1, __ATOMIC_RELAXED);
+        if (n <= 4 || !(n & (n - 1))) {
+            O2N_INFO("NVN: the runtime heap had no room for 0x%lx bytes: they are in the GPU arena "
+                     "(%lu times so far)",
+                     (unsigned long)size, (unsigned long)n);
+        }
+    }
+    return p;
+}
+
 static DkResult dk_alloc(void *user, size_t align, size_t size, void **out)
 {
     (void)user;
@@ -422,7 +444,7 @@ static DkResult dk_alloc(void *user, size_t align, size_t size, void **out)
         p = arena_alloc(align, size);
     }
     if (!p) {
-        p = memalign(align < 16 ? 16 : align, size);
+        p = heap_or_arena(align, size);
     }
     if (!p) {
         O2N_ERR("NVN: deko3d allocation of 0x%lx bytes failed", (unsigned long)size);
@@ -2076,14 +2098,14 @@ static NvnShader *load_shader(uint64_t key)
     uint8_t *buf = pf_take(src, e->size);
     bool read_ok = buf != NULL;
     if (!buf) {
-        buf = malloc(e->size);
+        buf = heap_or_arena(16, e->size);
         read_ok = buf && fseek(part->f, (long)e->off, SEEK_SET) == 0 &&
                   fread(buf, 1, e->size, part->f) == e->size;
     }
     g_ld_read_ticks += armGetSystemTick() - t0;
     if (!read_ok) {
         O2N_ERR("NVN: shader %016lx: pack read failed", (unsigned long)key);
-        free(buf);
+        dk_free(NULL, buf);
         return NULL;
     }
     const O2nPackEntry *pe = (const O2nPackEntry *)buf;
@@ -2097,12 +2119,12 @@ static NvnShader *load_shader(uint64_t key)
         dh->magic != O2N_DKSH_MAGIC ||
         dh->program_count != 1 || (uint64_t)dh->control_size + dh->code_size > e->size - hdr) {
         O2N_ERR("NVN: shader %016lx: bad pack entry", (unsigned long)key);
-        free(buf);
+        dk_free(NULL, buf);
         return NULL;
     }
     if (pe->dk_stage > DkStage_Compute) {
         O2N_ERR("NVN: shader %016lx: stage %u in the pack", (unsigned long)key, pe->dk_stage);
-        free(buf);
+        dk_free(NULL, buf);
         return NULL;
     }
     /* The module's program header: type, entrypoint, num_gprs, constbuf1
@@ -2119,7 +2141,7 @@ static NvnShader *load_shader(uint64_t key)
                     (unsigned long)key, scratch, g_queue_scratch, BIG_SCRATCH_MAX,
                     g_shaders_scratch == 8 ? " (later ones are counted only)" : "");
         }
-        free(buf);
+        dk_free(NULL, buf);
         return NULL;
     }
     if (big) {
@@ -2146,7 +2168,7 @@ static NvnShader *load_shader(uint64_t key)
     uint32_t off;
     if (!s || !code_alloc(dh->code_size, &mb, &off)) {
         free(s);
-        free(buf);
+        dk_free(NULL, buf);
         return NULL;
     }
     memcpy((uint8_t *)dkMemBlockGetCpuAddr(mb) + off, buf + hdr + dh->control_size, dh->code_size);
@@ -2158,7 +2180,7 @@ static NvnShader *load_shader(uint64_t key)
     if (g_dk_errors != err0 || !dkShaderIsValid(&s->shader)) {
         O2N_ERR("NVN: shader %016lx: deko3d refused it", (unsigned long)key);
         free(s);
-        free(buf);
+        dk_free(NULL, buf);
         return NULL;
     }
     s->dk_stage = pe->dk_stage;
@@ -2201,7 +2223,7 @@ static NvnShader *load_shader(uint64_t key)
     if (s->nsbuf && g_sbuf_nfix) {
         sbuf_fix_apply(s);
     }
-    free(buf);
+    dk_free(NULL, buf);
     g_shaders_loaded++;
     if (g_fix_open && part == &g_packs[0]) {
         g_shaders_fix++;
