@@ -171,6 +171,33 @@ clears, and is set back to always right after, so the runtime's own work
 always runs. It costs two small commands per draw under a condition. Without
 the line, or with `on`, the condition is held as before.
 
+The GPU reads the two counters when the condition reaches it, but the
+reports that write them land only when the work before them has finished.
+A condition can then read last frame's counters: objects that should be
+drawn are skipped, which shows as black or stale blocks that follow the
+geometry. This line makes the first of the game's draws or clears under
+each condition wait for all the work before it (OpenGL drivers for this GPU
+wait the same way):
+
+```
+gpu_cond_wait = needed
+```
+
+- `on` waits before every condition. It is the safest and the slowest: in
+  one game with about 250 conditions a frame it took frames from about 50
+  to 71 ms.
+- `needed` waits only when the counters may have been written since the
+  queue's last wait: a report to one of them, the game's compute work, or a
+  wait for a sync or an event (another queue's work).
+- `stores` is `needed`, and also waits after a draw whose shaders write to
+  memory, for a game whose shaders write the counters themselves.
+- `off`, the default, never waits.
+
+Any value but `off` also sets the condition around each draw, as
+`gpu_render_condition = draws` does. Start with `needed`; if blocks still
+flash, try `stores`, then `on`. The frame pacing summary in the log says
+how many conditions waited and why.
+
 ## Several updates
 
 A profile can cover more than one update of a game. Each update gets a

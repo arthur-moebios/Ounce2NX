@@ -1648,6 +1648,10 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
         FAIL("%s line %u: gpu_render_condition must be on, off, alternate or draws",
              O2N_GAME_INFO_NAME, gi->render_cond_bad_line);
     }
+    if (gi->cond_wait_bad_line) {
+        FAIL("%s line %u: gpu_cond_wait must be off, on, needed or stores", O2N_GAME_INFO_NAME,
+             gi->cond_wait_bad_line);
+    }
     if (gi->tiled_cache_bad_line) {
         FAIL("%s line %u: gpu_tiled_cache must be off, on or alternate", O2N_GAME_INFO_NAME,
              gi->tiled_cache_bad_line);
@@ -2418,6 +2422,22 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
                  gi->render_cond == O2N_RENDER_COND_OFF     ? "off"
                  : gi->render_cond == O2N_RENDER_COND_DRAWS ? "draws"
                                                             : "alternate");
+    }
+    o2n_nvn_set_cond_wait(gi->cond_wait);
+    if (gi->cond_wait != O2N_COND_WAIT_OFF) {
+        O2N_INFO("%s: the first of the game's draws or clears under each conditional rendering "
+                 "condition waits for the work before it%s; the condition is set around each "
+                 "draw (gpu_cond_wait %s)",
+                 O2N_GAME_INFO_NAME,
+                 gi->cond_wait == O2N_COND_WAIT_STORES
+                     ? " when its counters may have been written since the last full wait "
+                       "(draws whose shaders store to memory included)"
+                 : gi->cond_wait == O2N_COND_WAIT_NEEDED
+                     ? " when its counters may have been written since the last full wait"
+                     : "",
+                 gi->cond_wait == O2N_COND_WAIT_STORES   ? "stores"
+                 : gi->cond_wait == O2N_COND_WAIT_NEEDED ? "needed"
+                                                         : "on");
     }
     o2n_nvn_set_sync_ahead(gi->sync_ahead);
     if (gi->sync_ahead != O2N_SYNC_AHEAD_OFF) {

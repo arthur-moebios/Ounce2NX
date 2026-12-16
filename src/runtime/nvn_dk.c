@@ -1947,6 +1947,8 @@ static void sh_attrs(NvnShader *s, const uint8_t *mod, const O2nDkshHeader *dh)
         return;
     }
     const uint8_t *h = mod + dh->control_size + entry;
+    /* CommonWord0 bit 16: does-global-store (gpu_cond_wait stores). */
+    s->stores = (h[2] & 1u) != 0;
     /* System values (cla097sph.h): a pixel shader's inputs at bits
        184..186, another stage's outputs at 424..427 and clip distances at
        576..583. */
@@ -6881,8 +6883,11 @@ static uint64_t fp_stage_key(const NvnQueueHost *q, uint32_t st);
 
 /* A dispatch of compute shader key on q: opens a stretch of compute work
    if none is open, and notes the key in it. */
+static void rcw_compute(uint32_t qi);
+
 static void compute_open(NvnQueueHost *q, uint64_t key)
 {
+    rcw_compute((uint32_t)(q - g_nvn.queues));
     if (!q->cs_open) {
         q->cs_open = true;
         q->cs_bits = 0;
@@ -12630,6 +12635,140 @@ void o2n_nvn_set_render_cond(uint32_t mode)
     g_render_cond = mode != O2N_RENDER_COND_OFF;
 }
 
+/* gpu_cond_wait (o2n/config.h): the mode; the conditions that could wait,
+   the waits sent (by what made them needed, RCW_WHY_*) and the conditions
+   whose wait was left out since the last frame pacing summary; and the
+   game's draws whose shaders store to memory (stores). */
+static uint32_t g_rcw_mode;
+static bool g_rcw_on, g_rcw_track;
+static uint64_t g_rcw_sets, g_rcw_waits, g_rcw_left, g_rcw_store_draws;
+enum {
+    RCW_WHY_REPORT,
+    RCW_WHY_COMPUTE,
+    RCW_WHY_SYNC,
+    RCW_WHY_MANY,
+    RCW_WHY_ALWAYS,
+    RCW_WHY_STORE,
+    RCW_WHY_N
+};
+static uint64_t g_rcw_why[RCW_WHY_N];
+
+void o2n_nvn_set_cond_wait(uint32_t mode)
+{
+    g_rcw_mode = mode;
+    g_rcw_on = mode != O2N_COND_WAIT_OFF;
+    g_rcw_track = mode == O2N_COND_WAIT_NEEDED || mode == O2N_COND_WAIT_STORES;
+}
+
+/* gpu_cond_wait needed and stores: per queue, since its last full wait, the
+   16-byte slots reports were written to (a table cleared by bumping its
+   generation), and whether the game's compute work ran, the queue waited on
+   a sync or an event (another queue's writes), a report found no room in
+   the table, or (stores) a draw's shaders stored to memory. A condition
+   waits when one of its two counters is in the table or any of the others
+   is set. Service thread. */
+#define RP_SLOTS 512u
+#define RP_PROBE 8u
+enum { RCW_COMPUTE = 1, RCW_SYNC = 2, RCW_MANY = 4, RCW_STORE = 8 };
+typedef struct {
+    uint64_t addr;
+    uint32_t gen;
+} RpSlot;
+static RpSlot g_rcw_rp[NVN_MAX_QUEUES][RP_SLOTS];
+static uint32_t g_rp_gen[NVN_MAX_QUEUES];
+static uint32_t g_rcw_dirty[NVN_MAX_QUEUES];
+
+static uint32_t rp_hash(uint64_t a)
+{
+    return (uint32_t)(((a >> 4) * 0x9E3779B97F4A7C15ull) >> 55) & (RP_SLOTS - 1u);
+}
+
+/* A full barrier on queue qi: everything before it has landed. */
+static void rcw_clear(uint32_t qi)
+{
+    if (qi >= NVN_MAX_QUEUES) {
+        return;
+    }
+    g_rcw_dirty[qi] = 0;
+    if (++g_rp_gen[qi] == 0) {
+        memset(g_rcw_rp[qi], 0, sizeof(g_rcw_rp[qi]));
+        g_rp_gen[qi] = 1;
+    }
+}
+
+static void rcw_mark(uint32_t qi, uint32_t bits)
+{
+    if (g_rcw_track && qi < NVN_MAX_QUEUES) {
+        g_rcw_dirty[qi] |= bits;
+    }
+}
+
+static void rcw_compute(uint32_t qi)
+{
+    rcw_mark(qi, RCW_COMPUTE);
+}
+
+/* A report (a counter or a value) to a on queue qi. */
+static void rp_note(uint32_t qi, uint64_t a)
+{
+    if (!g_rcw_track || qi >= NVN_MAX_QUEUES) {
+        return;
+    }
+    a &= ~15ull;
+    if (!g_rp_gen[qi]) {
+        g_rp_gen[qi] = 1;
+    }
+    const uint32_t gen = g_rp_gen[qi];
+    for (uint32_t i = 0, h = rp_hash(a); i < RP_PROBE; i++, h = (h + 1u) & (RP_SLOTS - 1u)) {
+        RpSlot *s = &g_rcw_rp[qi][h];
+        if (s->gen != gen) {
+            s->addr = a;
+            s->gen = gen;
+            return;
+        }
+        if (s->addr == a) {
+            return;
+        }
+    }
+    g_rcw_dirty[qi] |= RCW_MANY;
+}
+
+static bool rp_has(uint32_t qi, uint64_t a)
+{
+    const uint32_t gen = g_rp_gen[qi];
+    if (!gen) {
+        return false;
+    }
+    for (uint32_t i = 0, h = rp_hash(a); i < RP_PROBE; i++, h = (h + 1u) & (RP_SLOTS - 1u)) {
+        const RpSlot *s = &g_rcw_rp[qi][h];
+        if (s->gen != gen) {
+            return false;
+        }
+        if (s->addr == a) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Why the condition on the counters at a needs a wait on queue qi
+   (RCW_WHY_*), or RCW_WHY_N for none. */
+static uint32_t rcw_need(uint32_t qi, uint64_t a)
+{
+    if (!g_rcw_track || qi >= NVN_MAX_QUEUES) {
+        return RCW_WHY_ALWAYS;
+    }
+    if (rp_has(qi, a & ~15ull) || rp_has(qi, (a + 16) & ~15ull)) {
+        return RCW_WHY_REPORT;
+    }
+    const uint32_t d = g_rcw_dirty[qi];
+    return d & RCW_MANY      ? RCW_WHY_MANY
+           : d & RCW_COMPUTE ? RCW_WHY_COMPUTE
+           : d & RCW_SYNC    ? RCW_WHY_SYNC
+           : d & RCW_STORE   ? RCW_WHY_STORE
+                             : RCW_WHY_N;
+}
+
 /* Where the game's condition goes on the GPU. By default it is set when the
    game sets it and held there until SetRenderEnable or the next condition
    (and again at each list's start, replay_list). The condition then also
@@ -12644,10 +12783,12 @@ void o2n_nvn_set_render_cond(uint32_t mode)
    here instead and put on the GPU only around each of the game's draws and
    clears (rc_begin, rc_end), back to always in between, so the runtime's
    own work always runs (EVT127: the fault went and the picture was
-   right). */
+   right).
+   gpu_cond_wait also needs it per draw: its wait goes right before the
+   first of the game's draws or clears under a condition. */
 static bool rc_per_draw(void)
 {
-    return g_render_cond_mode == O2N_RENDER_COND_DRAWS;
+    return g_render_cond_mode == O2N_RENDER_COND_DRAWS || g_rcw_on;
 }
 
 /* Right before one of the game's draws or clears: its condition on the GPU,
@@ -12659,6 +12800,28 @@ static inline bool rc_begin(NvnQueueHost *q)
     if (!rs->cond_mode || !rs->cond_draws) {
         return false;
     }
+    if (rs->cond_wait) {
+        /* gpu_cond_wait: the GPU's front end reads the counters when the
+           render enable gets there, but the reports that write them are
+           written only when the work before them finishes. Without a wait
+           the condition can read old counters for its first draws and new
+           ones for later draws of the same pass. Once a condition, as
+           OpenGL drivers for this GPU wait for the query before a
+           conditional render that must wait. */
+        rs->cond_wait = 0;
+        if (g_rcw_on) {
+            const uint32_t qi = (uint32_t)(q - g_nvn.queues);
+            const uint32_t why = rcw_need(qi, rs->cond_addr);
+            if (why < RCW_WHY_N) {
+                dkCmdBufBarrier(q->cb, DkBarrier_Full, 0);
+                rcw_clear(qi);
+                g_rcw_waits++;
+                g_rcw_why[why]++;
+            } else {
+                g_rcw_left++;
+            }
+        }
+    }
     o2nCmdBufSetRenderCondition(q->cb, rs->cond_addr, rs->cond_mode);
     g_rc_draws++;
     return true;
@@ -12668,6 +12831,50 @@ static inline void rc_end(NvnQueueHost *q, bool on)
 {
     if (on) {
         o2nCmdBufSetRenderCondition(q->cb, 0, 1);
+    }
+}
+
+/* gpu_cond_wait stores: right after one of the game's draws. A graphics
+   shader that stores to memory may write a later condition's counters (in
+   the fork, with needed, conditions on counters no report wrote, which the
+   CPU saw as zero even in their time words, still let screen blocks flash
+   black): the next condition on the queue waits. The first storing shaders
+   are logged. */
+#define RCW_STORE_LOG 16u
+static uint64_t g_rcw_store_keys[RCW_STORE_LOG];
+static uint32_t g_rcw_store_logged;
+
+static void rcw_store_draw(NvnQueueHost *q)
+{
+    const NvnReplayState *rs = &q->rs;
+    for (uint32_t st = 0; st < DkStage_MaxGraphics; st++) {
+        const NvnShader *s = stage_shader(rs, st);
+        if (!s || !s->stores) {
+            continue;
+        }
+        rcw_mark((uint32_t)(q - g_nvn.queues), RCW_STORE);
+        g_rcw_store_draws++;
+        if (g_rcw_store_logged < RCW_STORE_LOG) {
+            bool seen = false;
+            for (uint32_t i = 0; i < g_rcw_store_logged; i++) {
+                seen = seen || g_rcw_store_keys[i] == s->key;
+            }
+            if (!seen) {
+                g_rcw_store_keys[g_rcw_store_logged++] = s->key;
+                O2N_INFO("NVN: shader %016lx (deko3d stage %u) stores to memory (hardware "
+                         "header); a condition after its draws waits (gpu_cond_wait stores; %u "
+                         "of at most %u such shaders logged)",
+                         (unsigned long)s->key, st, g_rcw_store_logged, RCW_STORE_LOG);
+            }
+        }
+        return;
+    }
+}
+
+static inline void rcw_after_draw(NvnQueueHost *q)
+{
+    if (g_rcw_mode == O2N_COND_WAIT_STORES) {
+        rcw_store_draw(q);
     }
 }
 
@@ -13201,6 +13408,7 @@ static void multi_draw_count(NvnQueueHost *q, const RecMultiDraw *r)
             }
         }
         rc_end(q, rc);
+        rcw_after_draw(q);
     }
 }
 
@@ -13234,6 +13442,7 @@ static void event_op(NvnQueueHost *q, const RecEvent *r)
         /* NVNeventWaitMode: 0 equal, 1 greater or equal (with wrap). */
         dkCmdBufWaitVariable(q->cb, &v, r->mode ? DkVarCompareOp_Sequential : DkVarCompareOp_Equal,
                              r->value);
+        rcw_mark(qi, RCW_SYNC);
     } else {
         /* NVNeventSignalMode: 0 write, 1 add; NVNeventSignalLocation: top,
            vertex pipe, bottom. */
@@ -13363,6 +13572,8 @@ static void state_op(NvnQueueHost *q, const RecWords *r)
             rs->cond_mode = (uint8_t)(3 + (w1 & 1));
             rs->cond_addr = (uint64_t)r->words[3] << 32 | r->words[2];
             rs->cond_draws = draws;
+            rs->cond_wait = draws;
+            g_rcw_sets += draws;
             rs->render_off = 0;
             if (!draws) {
                 o2nCmdBufSetRenderCondition(cb, rs->cond_addr, rs->cond_mode);
@@ -15119,6 +15330,7 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
                              r->base_instance);
             }
             rc_end(q, rc);
+            rcw_after_draw(q);
             vp_scene_draw(&rs->vp[0]);
             if (up) {
                 scene_stretch_end(q, &ss);
@@ -15158,6 +15370,7 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
                                     r->base_vertex, r->base_instance);
             }
             rc_end(q, rc);
+            rcw_after_draw(q);
             vp_scene_draw(&rs->vp[0]);
             if (up) {
                 scene_stretch_end(q, &ss);
@@ -15179,6 +15392,7 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
                 dkCmdBufDrawIndirect(cb, (DkPrimitive)r->prim, r->indirect);
             }
             rc_end(q, rc);
+            rcw_after_draw(q);
         }
         break;
     }
@@ -15194,6 +15408,7 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
                 dkCmdBufDrawIndexedIndirect(cb, (DkPrimitive)r->prim, r->indirect);
             }
             rc_end(q, rc);
+            rcw_after_draw(q);
         }
         break;
     }
@@ -15286,6 +15501,7 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
         uint32_t s = r->words[0];
         if (s && s <= NVN_MAX_SYNCS && g_nvn.syncs[s - 1].state == 1) {
             dkCmdBufWaitFence(cb, &g_nvn.syncs[s - 1].fence);
+            rcw_mark((uint32_t)(q - g_nvn.queues), RCW_SYNC);
         }
         break;
     }
@@ -15539,12 +15755,14 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
             }
         } else if (r->stage < 17) {
             wlog_buf(q, W_REPORT, r->addr, 16);
+            rp_note((uint32_t)(q - g_nvn.queues), r->addr);
             dkCmdBufReportCounter(cb, (DkCounter)map[r->stage], r->addr);
             ts_note(q, r->addr, r->stage);
         } else {
             ONCE("NVN: ReportCounter type %u is unknown; a timestamp is written instead",
                  r->stage);
             wlog_buf(q, W_REPORT, r->addr, 16);
+            rp_note((uint32_t)(q - g_nvn.queues), r->addr);
             dkCmdBufReportCounter(cb, DkCounter_Timestamp, r->addr);
             ts_note(q, r->addr, 0);
         }
@@ -15634,6 +15852,7 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
         const RecBuffer *r = pl;
         if (r->addr && !(r->addr & 3)) {
             wlog_buf(q, W_REPORT, r->addr, 4);
+            rp_note((uint32_t)(q - g_nvn.queues), r->addr);
             dkCmdBufReportValue(cb, r->slot, r->addr);
         }
         break;
@@ -18901,6 +19120,22 @@ static void fp_pass_log(uint64_t n)
                       : g_render_cond_mode == O2N_RENDER_COND_ALTERNATE ? "alternate"
                                                                         : "draws");
     }
+    if (g_rcw_on) {
+        O2N_INFO_LONG(
+            "frame pacing: conditional rendering: waits before %lu.%lu of %lu.%lu conditions a "
+            "frame (for a report to its counters %lu.%lu, compute work %lu.%lu, a sync or event "
+            "wait %lu.%lu, too many reports %lu.%lu, always %lu.%lu, a draw whose shaders store "
+            "%lu.%lu), left out %lu.%lu a frame; draws whose shaders store %lu.%lu a frame "
+            "(gpu_cond_wait %s)",
+            X10(g_rcw_waits * 10 / n), X10(g_rcw_sets * 10 / n),
+            X10(g_rcw_why[RCW_WHY_REPORT] * 10 / n), X10(g_rcw_why[RCW_WHY_COMPUTE] * 10 / n),
+            X10(g_rcw_why[RCW_WHY_SYNC] * 10 / n), X10(g_rcw_why[RCW_WHY_MANY] * 10 / n),
+            X10(g_rcw_why[RCW_WHY_ALWAYS] * 10 / n), X10(g_rcw_why[RCW_WHY_STORE] * 10 / n),
+            X10(g_rcw_left * 10 / n), X10(g_rcw_store_draws * 10 / n),
+            g_rcw_mode == O2N_COND_WAIT_STORES   ? "stores"
+            : g_rcw_mode == O2N_COND_WAIT_NEEDED ? "needed"
+                                                 : "on");
+    }
     if (g_fa_mode != O2N_FRAME_AHEAD_OFF) {
         /* The three ops that settled most. */
         char ops[96];
@@ -20142,6 +20377,8 @@ static void fp_window_log(void)
         g_sync_ahead = !g_sync_ahead;
     }
     g_rc_sets = g_rc_draws = 0;
+    g_rcw_sets = g_rcw_waits = g_rcw_left = g_rcw_store_draws = 0;
+    memset(g_rcw_why, 0, sizeof(g_rcw_why));
     if (g_render_cond_mode == O2N_RENDER_COND_ALTERNATE && ALT_FLIP()) {
         g_render_cond = !g_render_cond;
     }
