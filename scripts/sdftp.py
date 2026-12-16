@@ -718,6 +718,18 @@ def read_cached_pools(path):
     return v
 
 
+def read_reserve(path):
+    """The profile's 'memory_reserve_mib = <MiB>' value (0..256), or None."""
+    lines = read_key_lines(path, "memory_reserve_mib")
+    if not lines:
+        return None
+    at, v = lines[-1]
+    v = v.strip()
+    if not v.isdigit() or int(v) > 256:
+        die("%s: memory_reserve_mib must be MiB, 0 to 256" % at)
+    return v
+
+
 def read_uncached_pools(path):
     """The profile's 'gpu_uncached_pools = uncached|cached' value, or None."""
     lines = read_key_lines(path, "gpu_uncached_pools")
@@ -1623,6 +1635,11 @@ def ini_text(profile):
         info += "# How the game's CPU-cached memory pools are mapped for the CPU (docs/profile.md).\n"
         info += "gpu_cached_pools = %s\n" % cp
         print("game.ini: gpu_cached_pools = %s" % cp)
+    rs = read_reserve(profile)
+    if rs:
+        info += "# MiB held for maps that find no memory, 0 for none (docs/profile.md).\n"
+        info += "memory_reserve_mib = %s\n" % rs
+        print("game.ini: memory_reserve_mib = %s" % rs)
     up = read_uncached_pools(profile)
     if up:
         info += "# How the GPU maps the game's GPU-uncached memory pools (docs/profile.md).\n"

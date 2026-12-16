@@ -1328,6 +1328,56 @@ static uint64_t pass(uint64_t want, bool background, bool light, bool failed, co
     return got;
 }
 
+/* memory_reserve_mib (o2n/gfx.h o2n_nvn_reserve_*). A thread waits after a
+   map that found no memory (oom: a lazy chunk, a game map), or less than
+   RESERVE_CRITICAL is free: RESERVE_GIVE of the reserve goes back at once,
+   before the pass. It is taken again, from the game's first frame, once
+   RESERVE_TAKE_FLOOR is left free above it (over RECLAIM_BELOW: taking it
+   starts no reclaim pass) and no part went back for RESERVE_CALM_NS. The
+   graphics service's own failed maps (o2n_reclaim_now) take a part before
+   their pass too, and skip the pass when it covers what they want. */
+#define RESERVE_GIVE (16ull << 20)
+#define RESERVE_CRITICAL (32ull << 20)
+#define RESERVE_TAKE_FLOOR (RECLAIM_BELOW + (64ull << 20))
+#define RESERVE_CALM_NS (10000ull * 1000000ull)
+static u64 g_res_gave_at;
+
+/* Gives back up to `want` (at least RESERVE_GIVE) of the reserve: the bytes. */
+static uint64_t reserve_give(uint64_t want)
+{
+    if (!o2n_nvn_reserve_held()) {
+        return 0;
+    }
+    uint64_t got = o2n_nvn_reserve_give(want > RESERVE_GIVE ? want : RESERVE_GIVE);
+    if (got) {
+        __atomic_store_n(&g_res_gave_at, armGetSystemTick(), __ATOMIC_RELAXED);
+    }
+    return got;
+}
+
+static void reserve_tick(bool oom, uint64_t *left, uint32_t frame)
+{
+    if (oom || *left < RESERVE_CRITICAL) {
+        if (reserve_give(RESERVE_GIVE)) {
+            *left = free_bytes();
+        }
+        return;
+    }
+    u64 gave = __atomic_load_n(&g_res_gave_at, __ATOMIC_RELAXED);
+    if (!frame || (gave && armTicksToNs(armGetSystemTick() - gave) < RESERVE_CALM_NS)) {
+        return;
+    }
+    static u64 tried;
+    u64 now = armGetSystemTick();
+    if (tried && armTicksToNs(now - tried) < 1000000000ull) {
+        return; /* at most once a second */
+    }
+    tried = now;
+    if (o2n_nvn_reserve_take(*left, RESERVE_TAKE_FLOOR)) {
+        *left = free_bytes();
+    }
+}
+
 void o2n_reclaim_tick(void)
 {
     u64 t = armGetSystemTick();
@@ -1352,6 +1402,7 @@ void o2n_reclaim_tick(void)
        pass now, whatever the free memory reads (the kernel's limit is what
        failed). */
     bool oom = __atomic_exchange_n(&g_o2n_commit.oom_want, 0, __ATOMIC_ACQ_REL) != 0;
+    reserve_tick(oom, &left, frame);
     if (!g_ready || (left >= RECLAIM_BELOW && !oom)) {
         if (g_ready && g_o2n_commit.enabled && o2n_heap_alias_on()) {
             o2n_zram_reserve_tidy(); /* no pass runs: room for the reserve's copies */
@@ -1465,12 +1516,18 @@ uint64_t o2n_reclaim_now(uint64_t want, bool failed)
     if (!g_ready) {
         return 0;
     }
+    /* memory_reserve_mib: a failed map takes the reserve first, at once. */
+    const uint64_t res = failed ? reserve_give(want) : 0;
+    if (res >= want) {
+        return res;
+    }
+    want -= res;
     u64 now = armGetSystemTick();
     if (g_last_now && armTicksToNs(now - g_last_now) < RECLAIM_NOW_EVERY_NS) {
-        return 0;
+        return res;
     }
     g_last_now = now;
-    return pass(want, false, false, failed, "on the graphics service thread for a GPU map");
+    return res + pass(want, false, false, failed, "on the graphics service thread for a GPU map");
 }
 
 void o2n_reclaim_log_status(bool final)

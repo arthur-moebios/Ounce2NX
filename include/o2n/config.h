@@ -413,6 +413,15 @@ typedef struct {
        game's heap when the runtime maps lazy memory for the GPU; a map that
        would cut into it is refused (what uses it reads the stand-in). */
     uint32_t map_headroom_mib;
+    /* memory_reserve_mib = <MiB>, 0..256: 0 (the default) keeps no reserve.
+       Otherwise the runtime holds that much memory (in 8 MiB steps) from the
+       game's first frame and gives it back, 16 MiB at a time, when a lazy
+       chunk or a GPU map finds no memory (a crash turns into a slowdown); it
+       takes it again after 10 s of calm, when that much is free over the
+       reclaim mark. It counts as part of the GPU map headroom. An invalid
+       line sets reserve_bad_line; the boot refuses. */
+    uint32_t reserve_mib;
+    uint32_t reserve_bad_line;
     /* gpu_map_quick = off | on (default off): a GPU map of new lazy memory
        at most a quarter of map_headroom_mib that fits above the 4 MiB floor
        is made at once instead of after the service thread's pass and 100 ms

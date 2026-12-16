@@ -320,6 +320,15 @@ void o2n_nvn_set_cached_pools(uint32_t mode);
 void o2n_nvn_set_uncached_pools(uint32_t mode);
 /* gpu_map_headroom_mib (boot). */
 void o2n_nvn_set_map_headroom(uint32_t mib);
+/* memory_reserve_mib (o2n/config.h): MiB to hold (in 8 MiB steps), 0 for
+   none. Boot, before the game. The supervisor takes what is missing when
+   free_now leaves floor free after it (o2n_nvn_reserve_take: returns the
+   bytes taken), gives it back in parts when a map found no memory
+   (o2n_nvn_reserve_give: returns the bytes given back); held: bytes held now. */
+void o2n_nvn_set_reserve(uint32_t mib);
+uint64_t o2n_nvn_reserve_take(uint64_t free_now, uint64_t floor);
+uint64_t o2n_nvn_reserve_give(uint64_t bytes);
+uint64_t o2n_nvn_reserve_held(void);
 /* gpu_map_quick (o2n/gpumap.h): small GPU maps that fit above the 4 MiB
    floor are made at once instead of waiting for the headroom. */
 void o2n_nvn_set_map_quick(bool on);

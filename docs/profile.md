@@ -147,6 +147,25 @@ scene_fxaa = @aa:fxaa on
 If the game also has an anti-aliasing pass of its own, patch it off in the
 same choice, so the two don't both run.
 
+## A memory reserve
+
+With lazy memory, a game near the console's memory limit can touch a page
+when no memory is free: its thread waits for a reclaim pass, and if that
+finds too little, the game crashes. This line has the runtime hold some
+memory from the game's first frame on and give it back, 16 MiB at a time,
+as soon as a map finds no memory, before the reclaim pass:
+
+```
+memory_reserve_mib = 64
+```
+
+The reserve is taken again after 10 s without a give-back, once that much
+is free above the point where reclaim passes start (512 MiB) plus 64 MiB.
+It counts as part of `gpu_map_headroom_mib`. The value is 0 to 256 (MiB, in
+8 MiB steps); 0, or no line, holds nothing, as before. It does not make
+more memory: use it for a game that crashes out of memory at a peak, such
+as a scene load, while it has enough the rest of the time.
+
 ## Several updates
 
 A profile can cover more than one update of a game. Each update gets a

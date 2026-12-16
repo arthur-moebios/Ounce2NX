@@ -182,6 +182,15 @@ static bool gpu_channel_signalled(DkQueue dq)
 static void gpu_error_poll(NvnQueueHost *q, uint64_t rec_lo);
 static uint64_t g_ring_rec_lo[NVN_MAX_QUEUES];
 
+/* memory_reserve_mib (o2n/config.h): memory held as the heap's end past the
+   GPU arena, which nothing touches; given back in parts with SetHeapSize
+   when a map finds no memory (o2n_nvn_reserve_give), so a game near the
+   limit gets a pause instead of a crash (one title ran out of memory on a
+   lazy chunk it touched after a teleport). Under g_arena_lock, as the
+   arena's own SetHeapSize calls, which keep it at the end. */
+static uint64_t g_res_want, g_res_held, g_res_given, g_res_taken;
+static uint32_t g_res_gives;
+
 static bool arena_grow(size_t need)
 {
     if (!__atomic_load_n(&g_o2n_gate.lazy, __ATOMIC_ACQUIRE)) {
@@ -193,10 +202,10 @@ static bool arena_grow(size_t need)
         return false;
     }
     void *base = NULL;
-    Result rc = svcSetHeapSize(&base, g_o2n_gate.heap_reserve + g_arena_size + add);
+    Result rc = svcSetHeapSize(&base, g_o2n_gate.heap_reserve + g_arena_size + add + g_res_held);
     if (R_FAILED(rc)) {
         O2N_ERR("NVN: GPU arena: SetHeapSize(0x%lx) failed: 0x%x",
-                (unsigned long)(g_o2n_gate.heap_reserve + g_arena_size + add), rc);
+                (unsigned long)(g_o2n_gate.heap_reserve + g_arena_size + add + g_res_held), rc);
         return false;
     }
     uint8_t *start = (uint8_t *)base + g_o2n_gate.heap_reserve;
@@ -254,11 +263,11 @@ static void arena_trim(void)
     size_t keep = o2n_slab_trim(&g_arena, GPU_ARENA_STEP);
     if (keep < was) {
         void *base = NULL;
-        Result rc = svcSetHeapSize(&base, g_o2n_gate.heap_reserve + keep);
+        Result rc = svcSetHeapSize(&base, g_o2n_gate.heap_reserve + keep + g_res_held);
         if (R_FAILED(rc)) {
             o2n_slab_grow(&g_arena, was);
             O2N_ERR("NVN: GPU arena: SetHeapSize(0x%lx) to give back its end failed: 0x%x",
-                    (unsigned long)(g_o2n_gate.heap_reserve + keep), rc);
+                    (unsigned long)(g_o2n_gate.heap_reserve + keep + g_res_held), rc);
         } else {
             g_arena_size = keep;
             O2N_INFO("NVN: GPU arena %lu MiB, %lu MiB given back (%lu KiB in use)",
@@ -272,6 +281,77 @@ static void arena_trim(void)
 void o2n_gpu_arena_trim(void)
 {
     arena_trim();
+}
+
+void o2n_nvn_set_reserve(uint32_t mib)
+{
+    g_res_want = ((uint64_t)mib << 20) & ~(GPU_ARENA_STEP - 1);
+}
+
+/* Sets the reserve to `held` bytes (a multiple of GPU_ARENA_STEP) with one
+   SetHeapSize. Under g_arena_lock. */
+static bool reserve_set(uint64_t held)
+{
+    void *base = NULL;
+    Result rc = svcSetHeapSize(&base, g_o2n_gate.heap_reserve + g_arena_size + held);
+    if (R_FAILED(rc)) {
+        static uint32_t told;
+        if (told++ < 4) {
+            O2N_ERR("memory reserve: SetHeapSize(0x%lx) for %lu MiB held failed: 0x%x",
+                    (unsigned long)(g_o2n_gate.heap_reserve + g_arena_size + held),
+                    (unsigned long)(held >> 20), rc);
+        }
+        return false;
+    }
+    g_res_held = held;
+    return true;
+}
+
+uint64_t o2n_nvn_reserve_held(void)
+{
+    return __atomic_load_n(&g_res_held, __ATOMIC_RELAXED);
+}
+
+uint64_t o2n_nvn_reserve_give(uint64_t bytes)
+{
+    if (!g_res_held || !bytes) {
+        return 0;
+    }
+    o2n_spin_lock(&g_arena_lock);
+    uint64_t step = (bytes + GPU_ARENA_STEP - 1) & ~(GPU_ARENA_STEP - 1);
+    uint64_t now = g_res_held, left = now > step ? now - step : 0;
+    uint64_t got = reserve_set(left) ? now - left : 0;
+    o2n_spin_unlock(&g_arena_lock);
+    if (got) {
+        g_res_given += got;
+        g_res_gives++;
+        O2N_INFO("memory reserve: %lu MiB given back for a map that found no memory (%lu MiB "
+                 "held now; %u times, %lu MiB in all)",
+                 (unsigned long)(got >> 20), (unsigned long)(left >> 20), g_res_gives,
+                 (unsigned long)(g_res_given >> 20));
+    }
+    return got;
+}
+
+uint64_t o2n_nvn_reserve_take(uint64_t free_now, uint64_t floor)
+{
+    if (!g_res_want || g_res_held >= g_res_want ||
+        free_now < g_res_want - g_res_held + floor ||
+        !__atomic_load_n(&g_o2n_gate.lazy, __ATOMIC_ACQUIRE)) {
+        return 0;
+    }
+    o2n_spin_lock(&g_arena_lock);
+    uint64_t was = g_res_held;
+    bool ok = reserve_set(g_res_want);
+    o2n_spin_unlock(&g_arena_lock);
+    if (!ok) {
+        return 0;
+    }
+    g_res_taken += g_res_want - was;
+    O2N_INFO("memory reserve: %lu MiB held for maps that find no memory (memory_reserve_mib; %lu "
+             "MiB taken in all)",
+             (unsigned long)(g_res_want >> 20), (unsigned long)(g_res_taken >> 20));
+    return g_res_want - was;
 }
 
 void *o2n_gpu_arena_alloc(size_t align, size_t size)
@@ -3764,6 +3844,10 @@ static uint32_t gpu_commit_as(NvnPoolHost *h, uint32_t slot, uint64_t addr, uint
     svcGetInfo(&used, InfoType_UsedMemorySize, CUR_PROCESS_HANDLE, 0);
     svcGetInfo(&total, InfoType_TotalMemorySize, CUR_PROCESS_HANDLE, 0);
     uint64_t keep = GPU_MAP_HEADROOM;
+    /* The memory reserve (memory_reserve_mib) is kept for the game too: part
+       of the headroom, given back first when the rest is short. */
+    const uint64_t held = o2n_nvn_reserve_held();
+    keep = keep > held ? keep - held : 0;
     /* gpu_map_quick: a block small next to the headroom that fits above the
        floor the waits below end at is mapped now, without the service
        thread's own pass and the 100 ms of waits (o2n/gpumap.h). */

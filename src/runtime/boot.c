@@ -1660,6 +1660,10 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
         FAIL("%s line %u: gpu_uncached_pools must be uncached or cached", O2N_GAME_INFO_NAME,
              gi->uncached_pools_bad_line);
     }
+    if (gi->reserve_bad_line) {
+        FAIL("%s line %u: memory_reserve_mib must be MiB, 0 to 256", O2N_GAME_INFO_NAME,
+             gi->reserve_bad_line);
+    }
     if (gi->shader_swap_bad_line) {
         FAIL("%s line %u: shader_swap must be '[@<option>] <key> <key> [note]' (an option "
              "declared above, two different keys of 16 hex digits, at most %u lines)",
@@ -2453,6 +2457,12 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
                  O2N_GAME_INFO_NAME);
     }
     o2n_nvn_set_map_headroom(gi->map_headroom_mib);
+    o2n_nvn_set_reserve(gi->reserve_mib);
+    if (gi->reserve_mib >= 8) {
+        O2N_INFO("%s: %u MiB held from the first frame on for maps that find no memory, given "
+                 "back 16 MiB at a time (memory_reserve_mib)",
+                 O2N_GAME_INFO_NAME, gi->reserve_mib & ~7u);
+    }
     o2n_nvn_set_map_quick(gi->map_quick);
     if (gi->map_quick) {
         O2N_INFO("memory: a small GPU map that fits above 4 MiB free is made at once instead of "
