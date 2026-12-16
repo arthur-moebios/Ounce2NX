@@ -919,6 +919,16 @@ typedef struct {
        boot refuses. */
     uint32_t mesh_task_args;
     uint32_t mesh_task_args_bad_line;
+    /* gpu_mesh_cull = off | on (off): after each mesh dispatch a runtime
+       shader drops the primitives with a vertex at an all-zero position (one
+       the mesh shader did not write) or one that is not finite: the Switch 1
+       draws such a triangle as a sliver from the screen's centre. It counts
+       them for each mesh shader in the frame pacing lines. A workaround for
+       mesh shaders that leave vertices unwritten; it costs a small dispatch
+       and a wait in the mesh draws it checks. An invalid line sets
+       mesh_cull_bad_line; the boot refuses. */
+    uint32_t mesh_cull;
+    uint32_t mesh_cull_bad_line;
 } O2nGameInfo;
 
 /* False if the file is missing or has no valid title_id. */

@@ -9672,6 +9672,230 @@ static void meshfix_run(DkCmdBuf cb, DkGpuAddr rec, DkGpuAddr par)
     dkCmdBufBarrier(cb, DkBarrier_Full, DkInvalidateFlags_Shader);
 }
 
+/* gpu_mesh_cull (o2n/config.h): after a mesh shader's workgroups wrote their
+   vertices and indices, a small runtime shader (shaders/meshcull_csh.glsl)
+   drops the primitives with a vertex the Switch 1 puts at the screen's
+   centre, a position of all zeros (a vertex the workgroup did not write: its
+   stage memory starts zeroed) or not finite. Drawn, such a triangle is a
+   sliver from the centre of the screen. The shader counts what it dropped
+   for each mesh shader (MCULL_KEYS slots, the last one for all others), in
+   memory the CPU reads without caches; only a thread that dropped a
+   primitive adds to the counters, which the frame pacing lines log. A mesh
+   shader whose position words are not known (its code was given back
+   before its program was set, and it has more than 4 words a vertex) is not
+   checked and is counted on the CPU (MCULL_SKIP_KEYS).
+
+   A shader of 4 words a vertex whose header was not read is checked too:
+   such a vertex is its position (WhiteCoreWebUI's idea, issue 1 of
+   arthur-moebios/Ounce2NX). A shader that dropped nothing in its first
+   MCULL_LEARN checks is checked in one frame of MCULL_EVERY from then on,
+   until it drops something: frames, not draws, or a shader drawn 4 times a
+   frame would have the same one of them checked every time. The last slot,
+   shared by the shaders past the others, is always checked. */
+#include "meshcull_csh_dksh.h"
+
+#define MCULL_KEYS 64u
+#define MCULL_SKIP_KEYS 16u
+#define MCULL_LEARN 256u
+#define MCULL_EVERY 16u
+static bool g_mesh_cull;
+static uint32_t g_mcull_checks[MCULL_KEYS];
+static uint64_t g_mcull_spared;
+static DkShader g_mcull;
+static uint8_t g_mcull_state; /* 0 not made yet, 1 ready, 2 failed */
+static DkMemBlock g_mcull_mb;
+static volatile uint32_t *g_mcull_cnt;
+static uint64_t g_mcull_key[MCULL_KEYS];
+static uint32_t g_mcull_keys;
+static uint64_t g_mcull_batches, g_mcull_unknown, g_mcull_skipped;
+static uint32_t g_mcull_last[MCULL_KEYS][2];
+static uint64_t g_mcull_skip_key[MCULL_SKIP_KEYS];
+static uint32_t g_mcull_skip_n[MCULL_SKIP_KEYS];
+static uint32_t g_mcull_skip_keys;
+static DkGpuAddr mesh_params(DkCmdBuf cb, const uint32_t *w, uint32_t n);
+
+void o2n_nvn_set_mesh_cull(bool on)
+{
+    g_mesh_cull = on;
+}
+
+static bool mcull_ready(void)
+{
+    if (g_mcull_state) {
+        return g_mcull_state == 1;
+    }
+    g_mcull_state = 2;
+    uint32_t h[4] = {0};
+    if (meshcull_csh_dksh_size >= sizeof(h)) {
+        memcpy(h, meshcull_csh_dksh, sizeof(h));
+    }
+    DkMemBlock mb;
+    uint32_t off;
+    if (h[0] != 0x48534B44u || (uint64_t)h[2] + h[3] > meshcull_csh_dksh_size || !h[3] ||
+        !code_alloc(h[3], &mb, &off)) {
+        O2N_ERR("NVN: the mesh primitive check shader could not be made: no gpu_mesh_cull");
+        return false;
+    }
+    memcpy((uint8_t *)dkMemBlockGetCpuAddr(mb) + off, meshcull_csh_dksh + h[2], h[3]);
+    DkShaderMaker sm;
+    dkShaderMakerDefaults(&sm, mb, off);
+    sm.control = meshcull_csh_dksh;
+    dkShaderInitialize(&g_mcull, &sm);
+    if (!dkShaderIsValid(&g_mcull)) {
+        O2N_ERR("NVN: the mesh primitive check shader is not valid: no gpu_mesh_cull");
+        return false;
+    }
+    DkMemBlockMaker mm;
+    dkMemBlockMakerDefaults(&mm, g_nvn.dev, 0x1000);
+    mm.flags = DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuUncached;
+    g_mcull_mb = memblock_create(&mm);
+    if (!g_mcull_mb) {
+        O2N_ERR("NVN: no memory block for the mesh primitive check's counters: no "
+                "gpu_mesh_cull");
+        return false;
+    }
+    g_mcull_cnt = (volatile uint32_t *)dkMemBlockGetCpuAddr(g_mcull_mb);
+    memset((void *)g_mcull_cnt, 0, MCULL_KEYS * 16u);
+    g_mcull_state = 1;
+    O2N_INFO("NVN: gpu_mesh_cull: each mesh draw's primitives with a vertex at an all-zero or "
+             "not finite position are dropped before the draw (counts in the frame pacing lines)");
+    return true;
+}
+
+/* The counters' slot of mesh shader key. */
+static uint32_t mcull_slot(uint64_t key)
+{
+    for (uint32_t i = 0; i < g_mcull_keys; i++) {
+        if (g_mcull_key[i] == key) {
+            return i;
+        }
+    }
+    if (g_mcull_keys < MCULL_KEYS - 1u) {
+        g_mcull_key[g_mcull_keys] = key;
+        return g_mcull_keys++;
+    }
+    return MCULL_KEYS - 1u;
+}
+
+/* A mesh draw of shader key left unchecked, for mcull_log. */
+static void mcull_skip(uint64_t key)
+{
+    g_mcull_skipped++;
+    for (uint32_t i = 0; i < g_mcull_skip_keys; i++) {
+        if (g_mcull_skip_key[i] == key) {
+            g_mcull_skip_n[i]++;
+            return;
+        }
+    }
+    if (g_mcull_skip_keys < MCULL_SKIP_KEYS) {
+        g_mcull_skip_key[g_mcull_skip_keys] = key;
+        g_mcull_skip_n[g_mcull_skip_keys++] = 1;
+    }
+}
+
+/* After mesh shader ms's dispatch (its outputs at vtx and idx, the
+   dispatch's workgroups at par + 16 when gpu_n, else n) and the barrier
+   after it: the check, and a barrier for the draw. indexed: the draw is
+   (gpu_mesh_indexed), so a dropped triangle becomes one of no area, not
+   0xffffffff indices. False when it sent nothing. */
+static bool mesh_cull(DkCmdBuf cb, const NvnProgHost *p, const NvnShader *ms, DkGpuAddr par,
+                      bool gpu_n, uint32_t n, DkBufExtents vtx, DkBufExtents idx, bool indexed)
+{
+    const NvnMeshInfo *mi = &p->mi;
+    uint32_t pos_word = mi->pos_word;
+    if (!mi->sph_words && mi->words == 4u) {
+        pos_word = 0; /* depth only: the vertex is the position */
+    } else if (!mi->sph_words || mi->sph_words != mi->words || !mi->pos_all ||
+               mi->pos_word + 4u > mi->words) {
+        /* Its position's words are not known (the code was given back
+           before its program was set) or not all four there. */
+        if (!g_mcull_unknown++) {
+            O2N_INFO("NVN: gpu_mesh_cull: mesh shader %016lx is not checked: its header %s "
+                     "(%u words a vertex in the pack)",
+                     (unsigned long)ms->key,
+                     !mi->sph_words ? "was not read" : "does not give all four position words",
+                     mi->words);
+        }
+        mcull_skip(ms->key);
+        return false;
+    }
+    if (!mcull_ready()) {
+        return false;
+    }
+    const uint32_t slot = mcull_slot(ms->key), seen = g_mcull_checks[slot]++;
+    if (slot < MCULL_KEYS - 1u && seen >= MCULL_LEARN &&
+        (g_presents_seen + slot) % MCULL_EVERY && !g_mcull_cnt[slot * 4u + 1u] &&
+        !g_mcull_cnt[slot * 4u + 2u]) {
+        g_mcull_spared++;
+        return false;
+    }
+    const uint32_t w[7] = {mi->max_v, mi->words, pos_word, mi->max_p, mi->verts,
+                           indexed ? 0u : 0xFFFFFFFFu, slot};
+    DkGpuAddr cp = mesh_params(cb, w, 7);
+    if (!cp) {
+        return false;
+    }
+    const DkShader *s = &g_mcull;
+    dkCmdBufBindShaders(cb, DkStageFlag_Compute, &s, 1);
+    DkBufExtents b[4] = {{cp, MESH_PAR}, vtx, idx,
+                         {dkMemBlockGetGpuAddr(g_mcull_mb), MCULL_KEYS * 16u}};
+    dkCmdBufBindStorageBuffers(cb, DkStage_Compute, 0, b, 4);
+    if (gpu_n) {
+        dkCmdBufDispatchComputeIndirect(cb, par + 16);
+    } else {
+        dkCmdBufDispatchCompute(cb, n, 1, 1);
+    }
+    /* The draw reads the indices it wrote. */
+    dkCmdBufBarrier(cb, DkBarrier_Primitives, DkInvalidateFlags_Shader);
+    g_mcull_batches++;
+    return true;
+}
+
+/* The counts since the last call, for the mesh shaders that dropped
+   primitives, and the mesh draws left unchecked (fp_window_log). */
+static void mcull_log(void)
+{
+    if (g_mcull_state != 1 && !g_mcull_skipped) {
+        return;
+    }
+    uint64_t zero = 0, nf = 0;
+    uint32_t lines = 0;
+    for (uint32_t i = 0; g_mcull_state == 1 && i < MCULL_KEYS; i++) {
+        uint32_t c[2] = {g_mcull_cnt[i * 4u + 1u], g_mcull_cnt[i * 4u + 2u]};
+        uint32_t d[2] = {c[0] - g_mcull_last[i][0], c[1] - g_mcull_last[i][1]};
+        memcpy(g_mcull_last[i], c, sizeof(c));
+        zero += d[0];
+        nf += d[1];
+        if ((d[0] || d[1]) && lines++ < 6) {
+            O2N_INFO("frame pacing: gpu_mesh_cull: mesh shader %016lx%s: %u primitives dropped "
+                     "(%u with an all-zero vertex, %u with one not finite)",
+                     (unsigned long)(i < g_mcull_keys ? g_mcull_key[i] : 0),
+                     i < g_mcull_keys ? "" : " and others", d[0] + d[1], d[0], d[1]);
+        }
+    }
+    char sk[MCULL_SKIP_KEYS * 28u] = "";
+    size_t at = 0;
+    for (uint32_t i = 0; i < g_mcull_skip_keys && at < sizeof(sk); i++) {
+        if (!g_mcull_skip_n[i]) {
+            continue;
+        }
+        int w = snprintf(sk + at, sizeof(sk) - at, "%s%016lx %u", at ? ", " : ": ",
+                         (unsigned long)g_mcull_skip_key[i], g_mcull_skip_n[i]);
+        at = w > 0 ? at + (size_t)w : sizeof(sk);
+    }
+    memset(g_mcull_skip_n, 0, sizeof(g_mcull_skip_n));
+    O2N_INFO_LONG("frame pacing: gpu_mesh_cull: %lu primitives dropped (%lu all-zero, %lu not "
+                  "finite) in %lu checked mesh draws (%u mesh shaders), %lu left out of shaders "
+                  "that drop none; %lu mesh draws not checked (their shader's position words not "
+                  "known)%s",
+                  (unsigned long)(zero + nf), (unsigned long)zero, (unsigned long)nf,
+                  (unsigned long)g_mcull_batches, g_mcull_keys, (unsigned long)g_mcull_spared,
+                  (unsigned long)g_mcull_skipped, sk);
+    g_mcull_batches = 0;
+    g_mcull_spared = 0;
+    g_mcull_skipped = 0;
+}
+
 static bool mesh_ring_made(NvnQueueHost *q)
 {
     if (!q->mesh_mem) {
@@ -10128,6 +10352,9 @@ static void mesh_draw(NvnQueueHost *q, const RecMeshDraw *r)
            before the full barrier there: the mesh work only has to be done
            (a wait for idle) and the shader caches invalidated. */
         dkCmdBufBarrier(cb, DkBarrier_Primitives, DkInvalidateFlags_Shader);
+        if (g_mesh_cull) {
+            mesh_cull(cb, p, ms, par, gpu_n, n, bvtx, bidx, vsi != NULL);
+        }
         if (!mesh_prims(q, p, vs, ps, vsi != NULL, gpu_n, n, par, bvtx, bidx)) {
             mesh_skip(q, p, "a storage buffer of its pixel shader could not be bound");
             ok = false;
@@ -20175,6 +20402,7 @@ static void fp_window_log(void)
              (unsigned long)(avg / 10), (unsigned long)(avg % 10), (unsigned long)h[0],
              (unsigned long)h[1], (unsigned long)h[2], (unsigned long)h[3], (unsigned long)h[4],
              (unsigned long)h[5], (unsigned long)h[6]);
+    mcull_log();
     if (g_vpw.frames) {
         O2N_INFO("frame pacing: scene size (each frame's viewport with the most draws on render "
                  "targets with colour and depth, at least 320 wide) in %u frames: smallest %ux%u, largest %ux%u, last %ux%u",

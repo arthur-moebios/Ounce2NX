@@ -1745,6 +1745,10 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
         FAIL("%s line %u: gpu_mesh_task_args must be on or off", O2N_GAME_INFO_NAME,
              gi->mesh_task_args_bad_line);
     }
+    if (gi->mesh_cull_bad_line) {
+        FAIL("%s line %u: gpu_mesh_cull must be on or off", O2N_GAME_INFO_NAME,
+             gi->mesh_cull_bad_line);
+    }
     if (gi->skip_bad_line) {
         FAIL("%s line %u: gpu_skip takes 16-digit shader keys (64 in all)", O2N_GAME_INFO_NAME,
              gi->skip_bad_line);
@@ -2613,6 +2617,12 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
     if (gi->mesh_task_args) {
         O2N_INFO("%s: task shaders write their mesh draw's arguments, without meshfix "
                  "(gpu_mesh_task_args on)",
+                 O2N_GAME_INFO_NAME);
+    }
+    o2n_nvn_set_mesh_cull(gi->mesh_cull != 0);
+    if (gi->mesh_cull) {
+        O2N_INFO("%s: mesh draws drop their primitives with a vertex at an all-zero or not "
+                 "finite position (gpu_mesh_cull on)",
                  O2N_GAME_INFO_NAME);
     }
     if (gi->skip_n) {

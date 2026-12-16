@@ -5553,8 +5553,14 @@ static void free_prog(NvnProg *p)
    +0x5f vertices a primitive (0: 3), +0x60 / +0x62 the most vertices and
    primitives of a workgroup; a task shader's threads (+0x58) and payload
    bytes (+0x5a). The words of a vertex come from the pack entry (nvn_dk.c
-   prog_load). */
-static void mesh_facts(NvnMeshInfo *mi, uint32_t i, const uint8_t *ctl)
+   prog_load): the code may be given back by now. When it is there, the
+   code area starts with the hardware header, whose byte 0x35 enables the
+   point size (bit 3) and the position's components (bits 4..7) and bytes
+   0x36..0x45 the attributes' (a nibble each), in the order of a vertex's
+   words (o2n_mesh.py sph_outputs): gpu_mesh_cull finds the position
+   there. */
+static void mesh_facts(NvnMeshInfo *mi, uint32_t i, const uint8_t *ctl, const uint8_t *code,
+                       uint32_t ncode)
 {
     uint8_t kind = ctl[0x56];
     if (kind == 6) {
@@ -5573,6 +5579,16 @@ static void mesh_facts(NvnMeshInfo *mi, uint32_t i, const uint8_t *ctl)
     mi->verts = ctl[0x5f] ? ctl[0x5f] : 3;
     mi->max_v = mv;
     mi->max_p = mp;
+    mi->sph_words = 0;
+    if (code && ncode >= 0x80) {
+        uint32_t words = (uint32_t)__builtin_popcount(code[0x35] & 0xF8u);
+        for (uint32_t b = 0x36; b < 0x46; b++) {
+            words += (uint32_t)__builtin_popcount(code[b]);
+        }
+        mi->sph_words = (uint8_t)words;
+        mi->pos_word = (uint8_t)((code[0x35] >> 3) & 1u);
+        mi->pos_all = (code[0x35] >> 4) == 0xFu;
+    }
 }
 
 static bool nvnProgramSetShaders(NvnProg *p, int n, const NvnShaderData *sd)
@@ -5593,7 +5609,14 @@ static bool nvnProgramSetShaders(NvnProg *p, int n, const NvnShaderData *sd)
     for (int i = 0; i < n; i++) {
         h->keyed[i] = shader_key(&sd[i], &h->key[i], &h->c1[i], &h->c1n[i]);
         if (h->keyed[i] && sd[i].control) {
-            mesh_facts(&h->mi, (uint32_t)i, sd[i].control);
+            uint32_t ncode;
+            o2n_memcpy(&ncode, sd[i].control + 0x44, 4);
+            const uint8_t *code =
+                ncode && ncode < (1u << 24) ? o2n_nvn_gpu_to_cpu(sd[i].data, ncode) : NULL;
+            if (code && o2n_nvn_code_gone((uint64_t)(uintptr_t)code, ncode)) {
+                code = NULL; /* given back: its bytes are no longer the shader's */
+            }
+            mesh_facts(&h->mi, (uint32_t)i, sd[i].control, code, ncode);
         }
         if (!h->keyed[i]) {
             /* Its draws are skipped: the first 8 and every power of two
