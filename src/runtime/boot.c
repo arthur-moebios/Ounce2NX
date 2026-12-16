@@ -1595,6 +1595,10 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
         FAIL("%s line %u: scene_fxaa must be one line, [@<option>] on, its option declared above",
              O2N_GAME_INFO_NAME, gi->scene_fxaa_bad_line);
     }
+    if (gi->queue_times_bad_line) {
+        FAIL("%s line %u: gpu_queue_times must be off or on", O2N_GAME_INFO_NAME,
+             gi->queue_times_bad_line);
+    }
     if (gi->barrier_l2_bad_line) {
         FAIL("%s line %u: gpu_barrier_l2 must be on, off or alternate", O2N_GAME_INFO_NAME,
              gi->barrier_l2_bad_line);
@@ -2529,6 +2533,14 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
         o2n_nvn_set_readback(true);
         O2N_INFO("%s: gpu_readback: pass readback and periodic diagnostic frames (with "
                  "diagnostics)", O2N_GAME_INFO_NAME);
+    }
+    o2n_nvn_set_queue_times(gi->queue_times != 0);
+    if (gi->queue_times) {
+        O2N_INFO("%s: gpu_queue_times: GPU timestamps on every queue in the readback frames%s",
+                 O2N_GAME_INFO_NAME,
+                 gi->readback && cfg->diagnostics
+                     ? ""
+                     : " (none here: those frames need diagnostics and gpu_readback on)");
     }
     if (gi->present_wait) {
         o2n_nvn_set_present_wait(true);
