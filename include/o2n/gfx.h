@@ -363,6 +363,9 @@ void o2n_nvn_set_mesh_cull(bool on);
    under the game's render condition launches its tasks only when the
    condition holds. Boot, before the first draw. */
 void o2n_nvn_set_mesh_cond(bool on);
+/* gpu_mesh_batch (o2n/config.h), and the n task shaders of
+   gpu_mesh_batch_tasks. Boot, before the game. */
+void o2n_nvn_set_mesh_batch(bool on, const uint64_t *tasks, uint32_t n);
 /* gpu_marks: a GPU timestamp before each draw and dispatch, so a GPU fault
    report names the last one the GPU passed (a diagnostic). Boot. */
 void o2n_nvn_set_marks(bool on);
