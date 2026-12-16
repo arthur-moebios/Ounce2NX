@@ -2346,6 +2346,37 @@ static uint64_t g_skip_keys[O2N_SKIP_MAX];
 static uint32_t g_skip_n, g_skip_logged;
 static uint64_t g_skip_left_out, g_skip_draws_left_out; /* dispatches, draws */
 static bool g_skip_last; /* draw_ready refused the draw for gpu_skip */
+
+/* gpu_skip_shadow (o2n/gfx.h): draws into shadow maps are left out. n sizes
+   a side, or none: every size from 512 on. */
+static bool g_skip_shadow;
+static uint16_t g_skip_shadow_size[4];
+static uint32_t g_skip_shadow_sizes;
+static uint64_t g_shadow_draws_left_out, g_shadow_mesh_left_out;
+void o2n_nvn_set_skip_shadow(const uint16_t *sizes, uint32_t n)
+{
+    if (n > 4u) {
+        n = 4u;
+    }
+    memcpy(g_skip_shadow_size, sizes, n * sizeof(sizes[0]));
+    g_skip_shadow_sizes = n;
+    g_skip_shadow = true;
+}
+
+/* Whether a square depth-only target of this side is one gpu_skip_shadow
+   leaves out. */
+static bool skip_shadow_size(uint32_t side)
+{
+    if (!g_skip_shadow_sizes) {
+        return side >= 512u;
+    }
+    for (uint32_t i = 0; i < g_skip_shadow_sizes; i++) {
+        if (g_skip_shadow_size[i] == side) {
+            return true;
+        }
+    }
+    return false;
+}
 void o2n_nvn_set_skip(const uint64_t *keys, uint32_t n)
 {
     if (n > O2N_SKIP_MAX) {
@@ -9442,6 +9473,12 @@ static bool draw_ready(NvnQueueHost *q, uint32_t prim)
         g_bisect_left_out++;
         return false;
     }
+    if (q->rs.shadow_rt) {
+        if (g_shadow_draws_left_out++ == 0) {
+            O2N_INFO("NVN: gpu_skip_shadow: the first draw into a shadow map is left out");
+        }
+        return false;
+    }
     vtx_check(q);
     g_skip_last = false;
     if (g_skip_n && skip_leaves_out(&q->rs)) {
@@ -9831,6 +9868,10 @@ static void mesh_draw(NvnQueueHost *q, const RecMeshDraw *r)
     /* A task shader runs first: its compute form and a sane payload (a
        16-byte header at least, whole words). */
     NvnShader *ts = p->mi.task_i ? p->sh[p->mi.task_i - 1] : NULL;
+    if (rs->shadow_rt) {
+        g_shadow_mesh_left_out++; /* gpu_skip_shadow, as draw_ready does a draw */
+        return;
+    }
     if (ts && (!ts->task || p->mi.t_payload < 16u || (p->mi.t_payload & 3u) ||
                !p->mi.t_threads)) {
         mesh_skip(q, p, "its task shader's compute form is not in the pack");
@@ -15266,6 +15307,15 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
         }
         rs->last_rt = *r; /* put back after a texture clear */
         rs->have_rt = 1;
+        /* gpu_skip_shadow: a shadow map is a depth-only target, square and
+           512 or more a side, or of a size the profile gives. A game may
+           have other square depth-only targets that hold more than shadows
+           (depth for water or reflections): the sizes keep those. */
+        rs->shadow_rt = 0;
+        if (g_skip_shadow && !r->ncolor && has_depth) {
+            const NvnTexHost *sd = nvn_tex_host(r->depth.tex);
+            rs->shadow_rt = sd && sd->width == sd->height && skip_shadow_size(sd->width);
+        }
         for (uint32_t i = 0; i < 9; i++) {
             const RecTarget *bt =
                 i ? (i <= r->ncolor && i <= 8 ? &r->color[i - 1] : NULL) : &r->depth;
@@ -20332,6 +20382,11 @@ static void fp_window_log(void)
                  lo < 0 ? "-" : "", (long)((lo < 0 ? -lo : lo) / 10), (long)((lo < 0 ? -lo : lo) % 10),
                  hi < 0 ? "-" : "", (long)((hi < 0 ? -hi : hi) / 10), (long)((hi < 0 ? -hi : hi) % 10),
                  (unsigned long)g_fp.w.clk_n);
+    }
+    if (g_skip_shadow) {
+        O2N_INFO("frame pacing: gpu_skip_shadow since the start: %lu draws and %lu mesh draws into "
+                 "shadow maps left out",
+                 (unsigned long)g_shadow_draws_left_out, (unsigned long)g_shadow_mesh_left_out);
     }
     if (g_serialize) {
         uint64_t s1 = armTicksToNs(g_fp.w.ser[1]) / n / 100000ull;
