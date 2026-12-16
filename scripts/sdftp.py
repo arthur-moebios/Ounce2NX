@@ -658,6 +658,18 @@ def read_render_condition(path):
     return v
 
 
+def read_data_invalidate(path):
+    """The profile's 'gpu_data_invalidate = off|on|alternate' value, or None."""
+    lines = read_key_lines(path, "gpu_data_invalidate")
+    if not lines:
+        return None
+    at, v = lines[-1]
+    v = v.strip()
+    if v not in ("off", "on", "alternate"):
+        die("%s: gpu_data_invalidate must be off, on or alternate" % at)
+    return v
+
+
 def read_sync_ahead(path):
     """The profile's 'gpu_sync_ahead = off|on|alternate' value, or None."""
     lines = read_key_lines(path, "gpu_sync_ahead")
@@ -1601,6 +1613,11 @@ def ini_text(profile):
                  "# the GPU (docs/profile.md).\n")
         info += "gpu_render_condition = %s\n" % rc
         print("game.ini: gpu_render_condition = %s" % rc)
+    di = read_data_invalidate(profile)
+    if di:
+        info += "# Whether data invalidations leave the instruction cache alone (o2n/config.h).\n"
+        info += "gpu_data_invalidate = %s\n" % di
+        print("game.ini: gpu_data_invalidate = %s" % di)
     sa = read_sync_ahead(profile)
     if sa:
         info += ("# Whether sync waits of frames that are not shown are answered before\n"
