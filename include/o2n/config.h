@@ -640,6 +640,15 @@ typedef struct {
        cond_wait_bad_line; the boot refuses. */
     uint32_t cond_wait;
     uint32_t cond_wait_bad_line;
+    /* gpu_clear_known = off | on (off): a clear under a condition "differs"
+       on a flag that the same submit of queue 1 already reported 0 (a
+       pipeline-top timestamp report), with 0 also in the value 16 bytes
+       after it, is known not to run. on leaves it out with its condition
+       and, with gpu_cond_wait, the wait before it (nvn_dk.c ck_known). A
+       flag written by a shader or another queue is not noticed. An invalid
+       line sets clear_known_bad_line; the boot refuses. */
+    uint32_t clear_known;
+    uint32_t clear_known_bad_line;
     /* gpu_tiled_cache = off | on | alternate: whether the game's
        nvnCommandBufferSetTiledCacheAction calls reach the GPU's tiled cache
        (binning) (O2N_TILED_CACHE_*). off drops them, as deko3d never turns

@@ -12834,6 +12834,91 @@ static inline void rc_end(NvnQueueHost *q, bool on)
     }
 }
 
+/* gpu_clear_known (o2n/config.h): a clear known not to run is left out, with
+   its condition and the gpu_cond_wait wait before it. The flags queue 1's
+   running submit reported 0 to (report type 16, a timestamp at the
+   pipeline's top, whose value is 0): a game can mark a target "already
+   cleared" that way and guard the next clear of it with a condition "the
+   flag differs from the value 16 bytes after it". With 0 there too, as the
+   CPU reads it, and no report or write to either in the submit, that
+   condition is false while the submit is replayed. Buffer copies and clears
+   drop the list; any other report or constant update that touches a flag
+   or its partner drops that flag. A flag or partner written by a shader, or
+   by another queue, is not noticed: a game that does that must leave this
+   off. Service thread. */
+#define CK_MAX 64u
+static bool g_clear_known;
+static uint64_t g_ck[CK_MAX];
+static uint32_t g_ck_n;
+static uint64_t g_ck_left; /* clears left out since the last frame pacing summary */
+
+void o2n_nvn_set_clear_known(bool on)
+{
+    g_clear_known = on;
+}
+
+static void ck_reset(const NvnQueueHost *q)
+{
+    if (q == &g_nvn.queues[0]) {
+        g_ck_n = 0;
+    }
+}
+
+static bool ck_has(uint64_t a)
+{
+    for (uint32_t i = 0; i < g_ck_n; i++) {
+        if (g_ck[i] == a) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* The GPU writes size bytes at a: the flags there, or whose partner is
+   there, are no longer known. */
+static void ck_write(const NvnQueueHost *q, uint64_t a, uint64_t size)
+{
+    if (q != &g_nvn.queues[0] || !g_ck_n) {
+        return;
+    }
+    for (uint32_t i = 0; i < g_ck_n;) {
+        if (g_ck[i] < a + size && a < g_ck[i] + 32u) {
+            g_ck[i] = g_ck[--g_ck_n];
+        } else {
+            i++;
+        }
+    }
+}
+
+/* A counter report of NVN type (nvn.h order) to a. */
+static void ck_report(const NvnQueueHost *q, uint32_t type, uint64_t a)
+{
+    if (q != &g_nvn.queues[0] || !g_clear_known) {
+        return;
+    }
+    if (type != 16) {
+        ck_write(q, a, 16);
+    } else if (!ck_has(a) && g_ck_n < CK_MAX) {
+        g_ck[g_ck_n++] = a;
+    }
+}
+
+/* Whether the condition in force on q is known to be false. */
+static bool ck_known(const NvnQueueHost *q)
+{
+    const NvnReplayState *rs = &q->rs;
+    if (!g_clear_known || q != &g_nvn.queues[0] || rs->cond_mode != 4u || !g_ck_n ||
+        !ck_has(rs->cond_addr) || ck_has(rs->cond_addr + 16)) {
+        return false;
+    }
+    const volatile uint64_t *p = (const volatile uint64_t *)ts_cpu(rs->cond_addr + 16, 8);
+    if (!p || ((uintptr_t)p & 7u) || *p != 0) {
+        return false;
+    }
+    g_ck_left++;
+    return true;
+}
+
 /* gpu_cond_wait stores: right after one of the game's draws. A graphics
    shader that stores to memory may write a later condition's counters (in
    the fork, with needed, conditions on counters no report wrote, which the
@@ -15071,7 +15156,7 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
         fp_note(q, false);
         uint32_t v[7] = {1, r->index, r->mask & 0xF, r->rgba[0], r->rgba[1], r->rgba[2],
                          r->rgba[3]};
-        if (cs_repeat(rs, v, 7)) {
+        if (cs_repeat(rs, v, 7) || ck_known(q)) {
             break;
         }
         bool rc = rc_begin(q);
@@ -15086,7 +15171,7 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
         uint32_t dbits;
         memcpy(&dbits, &r->depth, 4);
         uint32_t v[5] = {2, dbits, r->depth_mask != 0, (uint8_t)r->stencil, (uint8_t)r->stencil_mask};
-        if (cs_repeat(rs, v, 5)) {
+        if (cs_repeat(rs, v, 5) || ck_known(q)) {
             break;
         }
         bool rc = rc_begin(q);
@@ -15507,6 +15592,7 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
     }
     case OP_COPY_BUF: {
         const RecCopyBuf *r = pl;
+        ck_reset(q);
         fp_note(q, true);
         if (r->size && r->size <= 0xFFFFFFFFull) {
             wlog_buf(q, W_BUF, r->dst, r->size);
@@ -15552,6 +15638,7 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
         /* The reverse of OP_COPY_B2T: the game reads a texture region back
            into a buffer (copy strides 0: packed). */
         const RecCopyT2B *r = pl;
+        ck_reset(q);
         fp_note(q, true);
         const NvnTexHost *sh = r->src.tex ? nvn_tex_host(r->src.tex) : NULL;
         if (sh && sh->ok && sh->buffer && sh->tbuf_bpp) {
@@ -15757,6 +15844,7 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
             wlog_buf(q, W_REPORT, r->addr, 16);
             rp_note((uint32_t)(q - g_nvn.queues), r->addr);
             dkCmdBufReportCounter(cb, (DkCounter)map[r->stage], r->addr);
+            ck_report(q, r->stage, r->addr);
             ts_note(q, r->addr, r->stage);
         } else {
             ONCE("NVN: ReportCounter type %u is unknown; a timestamp is written instead",
@@ -15764,6 +15852,7 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
             wlog_buf(q, W_REPORT, r->addr, 16);
             rp_note((uint32_t)(q - g_nvn.queues), r->addr);
             dkCmdBufReportCounter(cb, DkCounter_Timestamp, r->addr);
+            ck_write(q, r->addr, 16);
             ts_note(q, r->addr, 0);
         }
         break;
@@ -15775,6 +15864,7 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
         clear_texture(q, pl);
         break;
     case OP_CLEAR_BUF:
+        ck_reset(q);
         clear_buffer(q, pl);
         break;
     case OP_DISPATCH_INDIRECT: {
@@ -15835,6 +15925,7 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
     }
     case OP_UPDATE_UBO: {
         const RecUpdateUbo *r = pl;
+        ck_write(q, r->ubo + r->off, r->size);
         /* deko3d's constant update takes the buffer's size in 256-byte
            units. */
         uint32_t usz = (r->ubo_size + 0xFF) & ~0xFFu;
@@ -15853,6 +15944,7 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
         if (r->addr && !(r->addr & 3)) {
             wlog_buf(q, W_REPORT, r->addr, 4);
             rp_note((uint32_t)(q - g_nvn.queues), r->addr);
+            ck_write(q, r->addr, 4);
             dkCmdBufReportValue(cb, r->slot, r->addr);
         }
         break;
@@ -16095,6 +16187,7 @@ static uint32_t submit(uint32_t slot, uint32_t n, const uint64_t *handles, uint3
     q->rs.vattr_nsent = q->rs.vstream_nsent = NVN_VSTATE_NONE;
     q->rs.support_sent = 0;
     cs_submit_edge();
+    ck_reset(q);
     tc_sync(q->cb, &q->rs);
     bool timed = fp_mark(q, O2N_PT_SUBMIT_START);
     ds_mark(q, O2N_DT_NONE, DS_START);
@@ -19136,6 +19229,11 @@ static void fp_pass_log(uint64_t n)
             : g_rcw_mode == O2N_COND_WAIT_NEEDED ? "needed"
                                                  : "on");
     }
+    if (g_clear_known) {
+        O2N_INFO("frame pacing: conditional clears known not to run left out: %lu.%lu a frame "
+                 "(gpu_clear_known on)",
+                 X10(g_ck_left * 10 / n));
+    }
     if (g_fa_mode != O2N_FRAME_AHEAD_OFF) {
         /* The three ops that settled most. */
         char ops[96];
@@ -20378,6 +20476,7 @@ static void fp_window_log(void)
     }
     g_rc_sets = g_rc_draws = 0;
     g_rcw_sets = g_rcw_waits = g_rcw_left = g_rcw_store_draws = 0;
+    g_ck_left = 0;
     memset(g_rcw_why, 0, sizeof(g_rcw_why));
     if (g_render_cond_mode == O2N_RENDER_COND_ALTERNATE && ALT_FLIP()) {
         g_render_cond = !g_render_cond;

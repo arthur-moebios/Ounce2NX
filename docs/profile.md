@@ -198,6 +198,22 @@ Any value but `off` also sets the condition around each draw, as
 flash, try `stores`, then `on`. The frame pacing summary in the log says
 how many conditions waited and why.
 
+Some games mark a target "already cleared" with a report of 0 and guard
+its next clear with a condition on that mark. When the same submit has
+already written such a mark, and the value the condition compares it with
+is 0 as well, the runtime knows the clear will not run. With this line it
+leaves such a clear out, with its condition and the `gpu_cond_wait` wait
+before it, which is where it saves GPU time:
+
+```
+gpu_clear_known = on
+```
+
+Only the reports and writes of the game's own commands on its first queue
+are followed. A game whose shaders or other queues write those marks must
+leave it off. The frame pacing summary says how many clears a frame were
+left out. Without the line, or with `off`, every clear is sent, as before.
+
 ## Several updates
 
 A profile can cover more than one update of a game. Each update gets a

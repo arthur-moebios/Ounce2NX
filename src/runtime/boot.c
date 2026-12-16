@@ -1648,6 +1648,10 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
         FAIL("%s line %u: gpu_render_condition must be on, off, alternate or draws",
              O2N_GAME_INFO_NAME, gi->render_cond_bad_line);
     }
+    if (gi->clear_known_bad_line) {
+        FAIL("%s line %u: gpu_clear_known must be on or off", O2N_GAME_INFO_NAME,
+             gi->clear_known_bad_line);
+    }
     if (gi->cond_wait_bad_line) {
         FAIL("%s line %u: gpu_cond_wait must be off, on, needed or stores", O2N_GAME_INFO_NAME,
              gi->cond_wait_bad_line);
@@ -2422,6 +2426,12 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
                  gi->render_cond == O2N_RENDER_COND_OFF     ? "off"
                  : gi->render_cond == O2N_RENDER_COND_DRAWS ? "draws"
                                                             : "alternate");
+    }
+    o2n_nvn_set_clear_known(gi->clear_known != 0);
+    if (gi->clear_known) {
+        O2N_INFO("%s: conditional clears known not to run are left out, with their condition "
+                 "(gpu_clear_known on)",
+                 O2N_GAME_INFO_NAME);
     }
     o2n_nvn_set_cond_wait(gi->cond_wait);
     if (gi->cond_wait != O2N_COND_WAIT_OFF) {

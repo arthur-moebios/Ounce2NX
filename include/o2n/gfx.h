@@ -309,6 +309,10 @@ void o2n_nvn_set_render_cond(uint32_t mode);
    before it, always or when needed. Boot, before the game. */
 void o2n_nvn_set_cond_wait(uint32_t mode);
 
+/* gpu_clear_known (o2n/config.h): conditional clears known not to run are
+   left out. Boot, before the game. */
+void o2n_nvn_set_clear_known(bool on);
+
 /* gpu_sync_ahead (o2n/config.h, O2N_SYNC_AHEAD_*). Boot, before the game. */
 void o2n_nvn_set_sync_ahead(uint32_t mode);
 /* gpu_frame_ahead (o2n/config.h, O2N_FRAME_AHEAD_*). Boot, before the game. */

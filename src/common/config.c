@@ -1326,6 +1326,13 @@ bool o2n_game_info_load(O2nGameInfo *gi, const char *path)
             } else if (!gi->render_cond_bad_line) {
                 gi->render_cond_bad_line = lineno;
             }
+        } else if (strcmp(key, "gpu_clear_known") == 0) {
+            int i2 = lookup(val, k_onoff, 2);
+            if (i2 >= 0) {
+                gi->clear_known = (uint32_t)i2;
+            } else if (!gi->clear_known_bad_line) {
+                gi->clear_known_bad_line = lineno;
+            }
         } else if (strcmp(key, "gpu_cond_wait") == 0) {
             static const char *const k_cw[] = {"off", "on", "needed", "stores"};
             int i2 = lookup(val, k_cw, 4);
