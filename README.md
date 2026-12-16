@@ -8,10 +8,14 @@ Switch 1 is missing and converts the game's shaders for its GPU.
 
 ## Games (work in progress)
 
-- Pokopia
-- Mario Tennis Fever
-- Fast Fusion
-- Donkey Kong Bananza (experimental, needs overclocking)
+Each game has a profile in `games/`, with a page of its own:
+
+| Game | Page | State |
+|---|---|---|
+| Pokopia | [games/pokopia](games/pokopia/README.md) | In progress |
+| Mario Tennis Fever | [games/mariotennis](games/mariotennis/README.md) | In progress |
+| Fast Fusion | [games/fast-fusion](games/fast-fusion/README.md) | In progress |
+| Donkey Kong Bananza | [games/bananza](games/bananza/) | Experimental, needs overclocking |
 
 The desktop app shows experimental games. To hide them, set
 **Settings** > **Experimental** to **Hidden**.
