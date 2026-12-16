@@ -10,6 +10,7 @@ games/<folder>/
 ├─ patches/*.ini      patches and option sets, read in name order
 ├─ asm/*.s            cave code, turned into patches/*.ini (optional)
 ├─ custom_shaders/    replacement shaders (optional)
+├─ shaders.ini        how the shader pack is built (optional)
 ├─ local.ini          your paths (git-ignored)
 └─ copied.json        what the desktop app copied (git-ignored)
 ```
@@ -146,6 +147,19 @@ scene_fxaa = @aa:fxaa on
 
 If the game also has an anti-aliasing pass of its own, patch it off in the
 same choice, so the two don't both run.
+
+## Shader pack settings
+
+`shaders.ini` in the profile folder holds what the game's shader pack needs
+beyond the defaults, so a plain `o2n_shbuild.py --profile` build makes the
+pack the game runs with. `name = value` lines; `#` starts a comment.
+
+- `mesh = on` builds the game's NVN2 task and mesh shaders
+  (`tools/shaders/o2n_mesh.py`). The Switch 1 GPU has no mesh stage: the
+  runtime runs them as compute shaders and draws what they write. Without
+  it (`off`, the default) the pack has none of them, and the game's mesh
+  draws do nothing. Use it for a game whose extraction's `summary.txt`
+  counts programs with a mesh shader.
 
 ## Several updates
 
