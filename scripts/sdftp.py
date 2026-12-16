@@ -420,7 +420,7 @@ def cmd_ls(card, args):
 # Profile keys copied to game.ini as they are (the runtime checks them).
 MEMORY_KEYS = ("memory", "lazy_heap_mib", "lazy_chunk_kib", "lazy_alias", "zram_pools", "zram_hot_backoff", "gpu_map_headroom_mib",
                "ram_compression", "reclaim_urgent_below_mib", "memory_wait_wake", "gpu_map_quick",
-               "shader_prefetch_mib")
+               "shader_prefetch_mib", "game_cores")
 PACK_NAME = "shaders.pack"  # O2N_PACK_NAME in include/o2n/nvn_pack.h
 PACK_PART_FMT = "shaders.%d.pack"  # O2N_PACK_PART_FMT
 PACK_PARTS = 8  # O2N_PACK_PARTS
