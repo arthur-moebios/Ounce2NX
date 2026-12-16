@@ -125,7 +125,11 @@ pack the game runs with. 'name = value' lines, '#' starts a comment:
   mesh             'on' builds the extraction's task and mesh shaders (NVN2
                    stages the Switch 1 GPU lacks, which the runtime runs as
                    compute shaders: tools/shaders/o2n_mesh.py); 'off', the
-                   default, leaves them out, and the pack is as before
+                   default, leaves them out, and the pack is as before.
+                   Words after 'on' (or in its place) add o2n_meshbuild.py
+                   switches: 'indexed-vs' (--indexed-vs) also builds the
+                   indexed vertex shaders the runtime's gpu_mesh_indexed
+                   draws with
 
 Task and mesh shaders (stages ts and ms of the extraction) are never in the
 other shaders' build. With mesh = on, their translator jobs (o2n_mesh.py)
@@ -553,8 +557,10 @@ def profile_build(path):
             if not eq or not value:
                 die("%s line %d: want 'name = value'" % (f, n))
             if name == "mesh":
-                if value not in ("off", "on"):
-                    die("%s line %d: mesh wants off or on" % (f, n))
+                words = value.split()
+                if words != ["off"] and any(w not in ("on",) + MESH_SWITCHES for w in words):
+                    die("%s line %d: mesh wants off, or on and/or some of: %s" % (
+                        f, n, " ".join(MESH_SWITCHES)))
             else:
                 die("%s line %d: unknown setting %s" % (f, n, name))
             conf[name] = value
@@ -668,6 +674,7 @@ def build_swaps(opts, jobs, comp, fails):
 
 # --- jobs --------------------------------------------------------------------------
 
+MESH_SWITCHES = ("indexed-vs",)  # shaders.ini mesh words: o2n_meshbuild.py's --<word>
 MESH_STAGES = ("ts", "ms")  # task and mesh shaders: tools/shaders/o2n_mesh.py and o2n_meshbuild.py build them
 
 
@@ -1624,8 +1631,10 @@ def mesh_rows(d):
 def mesh_build(opts):
     """The task and mesh shaders (see the docstring): <work dir>/mesh/out, or
     None when they are not built (mesh = off, the default) or there are none."""
-    if opts.build.get("mesh", "off") != "on":
+    words = opts.build.get("mesh", "off").split()
+    if words == ["off"]:
         return None
+    args = ["--" + w for w in words if w in MESH_SWITCHES]
     rows = mesh_rows(opts.extract)
     if opts.keys:
         want = set()
@@ -1673,7 +1682,7 @@ def mesh_build(opts):
     here = os.path.dirname(os.path.abspath(__file__))
     stamp = {"uam": opts.tools["uam"], "xlate": opts.tools["xlate"],
              "tools": file_hash([os.path.join(here, f) for f in ("o2n_mesh.py", "o2n_meshbuild.py")]),
-             "shaders": h.hexdigest()}
+             "shaders": h.hexdigest(), "switches": args}
     stamp_path = os.path.join(md, "stamp.json")
     if read_json(stamp_path) == stamp and os.path.isdir(os.path.join(out, "dksh")):
         shutil.rmtree(ind, ignore_errors=True)
@@ -1704,8 +1713,9 @@ def mesh_build(opts):
     jobs = [j for j in jobs if os.path.exists(os.path.join(gd, j["key"] + ".glsl"))]
     with open(jp, "w") as f:
         json.dump(jobs, f)
-    print("o2n_shbuild: building them with o2n_meshbuild.py", flush=True)
-    r = subprocess.run([sys.executable, "-I", MESHBUILD, opts.uam, jp, gd, out],
+    print("o2n_shbuild: building them with o2n_meshbuild.py%s" % "".join(" " + a for a in args),
+          flush=True)
+    r = subprocess.run([sys.executable, "-I", MESHBUILD, opts.uam, jp, gd, out] + args,
                        capture_output=True, text=True)
     for line in r.stdout.splitlines():
         if line.startswith(("mesh and task shaders built", "FAIL")):

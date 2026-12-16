@@ -9571,8 +9571,9 @@ static void bind_program(NvnQueueHost *q, const RecProgram *r)
  * workgroup writes its payload and reserves the mesh workgroups it
  * launches; meshfix turns their count into the mesh dispatch's and the
  * draw's arguments, and each mesh workgroup reads its task's payload back.
- * The draw follows the
- * game's render condition, which the command buffer holds (ST_RENDER_COND);
+ * gpu_mesh_indexed draws triangles through an indexed pass-through vertex
+ * shader (key ^ O2N_PACK_MESH_VSI_XOR) where the pack has one. The draw
+ * follows the game's render condition, which the command buffer holds (ST_RENDER_COND);
  * the compute steps before it run whatever it says, as the condition is
  * the 3D engine's. A pack without mesh entries never gets here: the game's
  * mesh draws are skipped and counted, as before. */
@@ -9600,6 +9601,16 @@ static uint32_t g_mesh_logged, g_mesh_skip_logged;
 /* Mesh draws with a task shader, the tasks of their direct ones. */
 static uint64_t g_mesh_task_draws, g_mesh_tasks;
 static uint32_t g_mesh_task_logged;
+/* gpu_mesh_indexed (o2n/config.h): whether mesh draws of triangles go through
+   their indexed pass-through vertex shader where the pack has one; the
+   batches drawn indexed, and the mesh shaders found with and without one. */
+static bool g_mesh_indexed;
+static uint64_t g_mesh_idx_draws, g_mesh_vsi_found, g_mesh_vsi_missing;
+
+void o2n_nvn_set_mesh_indexed(bool on)
+{
+    g_mesh_indexed = on;
+}
 void o2nCmdBufSetRenderCondition(DkCmdBuf obj, DkGpuAddr addr, uint32_t mode);
 
 static bool meshfix_ready(void)
@@ -9768,11 +9779,44 @@ static void mesh_skip(NvnQueueHost *q, const NvnProgHost *p, const char *why)
     }
 }
 
+/* gpu_mesh_indexed: mesh shader ms's indexed pass-through vertex shader,
+   looked up in the pack at its first draw; NULL when the pack has none (it
+   was built without o2n_meshbuild.py --indexed-vs, or the shader has
+   per-primitive outputs). Service thread. */
+static NvnShader *mesh_vsi(NvnShader *ms)
+{
+    if (!ms->vsi_state) {
+        const uint64_t k = ms->key ^ O2N_PACK_MESH_VSI_XOR;
+        PackPart *part = NULL;
+        pack_open();
+        /* Looked up first: load_shader reports a key the pack lacks as an
+           error, and most packs have no indexed vertex shaders. */
+        NvnShader *s = pack_find(k, &part) ? load_shader(k) : NULL;
+        if (s && s->dk_stage != DkStage_Vertex) {
+            s = NULL;
+        }
+        ms->vsi = s;
+        ms->vsi_state = s ? 1 : 2;
+        if (s && !g_mesh_vsi_found++) {
+            O2N_INFO("NVN: mesh shader %016lx draws indexed, with vertex shader %016lx "
+                     "(gpu_mesh_indexed)",
+                     (unsigned long)ms->key, (unsigned long)k);
+        } else if (!s && !g_mesh_vsi_missing++) {
+            O2N_INFO("NVN: mesh shader %016lx has no indexed pass-through vertex shader %016lx in "
+                     "the pack (o2n_meshbuild.py --indexed-vs): its draws stay unindexed "
+                     "(gpu_mesh_indexed; later ones are counted)",
+                     (unsigned long)ms->key, (unsigned long)k);
+        }
+    }
+    return ms->vsi_state == 1 ? ms->vsi : NULL;
+}
+
 /* The primitives of a mesh draw whose vertices and indices are at bvtx and
-   bidx: the pass-through vertex shader and the pixel shader. False when
-   their bindings could not be made. */
+   bidx: the pass-through vertex shader and the pixel shader; indexed: vs is
+   the indexed one (gpu_mesh_indexed). False when their bindings could not
+   be made. */
 static bool mesh_prims(NvnQueueHost *q, const NvnProgHost *p, NvnShader *vs, NvnShader *ps,
-                       bool gpu_n, uint32_t n, DkGpuAddr par, DkBufExtents bvtx,
+                       bool indexed, bool gpu_n, uint32_t n, DkGpuAddr par, DkBufExtents bvtx,
                        DkBufExtents bidx)
 {
     NvnReplayState *rs = &q->rs;
@@ -9799,7 +9843,20 @@ static bool mesh_prims(NvnQueueHost *q, const NvnProgHost *p, NvnShader *vs, Nvn
         /* Not the game's: the bind cache sends its own there again. */
         g_bc[qi][DkStage_Vertex].sbuf_m &= ~(3u << MESH_SB_VTX);
     }
-    if (gpu_n) {
+    if (indexed) {
+        /* gpu_mesh_indexed: the index words as the index buffer (each the
+           workgroup's base plus its vertex, an unused triangle's three the
+           same vertex); an indirect draw's arguments {count, 1, 0, 0} and
+           word 12, 0: the vertex offset and first instance. The game's
+           indexed draws bind their own index buffer each time. */
+        dkCmdBufBindIdxBuffer(cb, DkIdxFormat_Uint32, bidx.addr);
+        if (gpu_n) {
+            dkCmdBufDrawIndexedIndirect(cb, prim, par + 32);
+        } else {
+            dkCmdBufDrawIndexed(cb, prim, n * pv, 1, 0, 0, 0);
+        }
+        g_mesh_idx_draws++;
+    } else if (gpu_n) {
         dkCmdBufDrawIndirect(cb, prim, par + 32);
     } else {
         dkCmdBufDraw(cb, prim, n * pv, 1, 0, 0);
@@ -9844,6 +9901,14 @@ static void mesh_draw(NvnQueueHost *q, const RecMeshDraw *r)
         return;
     }
     NvnShader *ps = prog_stage_shader(rs->gprog[DkStage_Fragment], DkStage_Fragment);
+    /* gpu_mesh_indexed: triangles through the indexed vertex shader, where
+       the pack has one that fits the queue's scratch. */
+    NvnShader *vsi = g_mesh_indexed && p->mi.verts == 3 ? mesh_vsi(ms) : NULL;
+    if (vsi && vsi->scratch <= q->scratch) {
+        vs = vsi;
+    } else {
+        vsi = NULL;
+    }
     if (ms->scratch > q->scratch || vs->scratch > q->scratch || (ts && ts->scratch > q->scratch)) {
         mesh_skip(q, p, "it needs more shader scratch than the queue has");
         return;
@@ -9889,6 +9954,8 @@ static void mesh_draw(NvnQueueHost *q, const RecMeshDraw *r)
            indirect arguments from the GPU's count); 13 the words of a
            task's payload, 14 the tasks. */
         uint32_t w[15] = {gpu_n ? 0u : r->first + done, pv, cap, n};
+        /* 7 bit 0: gpu_mesh_indexed, unused triangles as ones of no area. */
+        w[7] = vsi ? 1u : 0u;
         w[13] = tpw;
         w[14] = nt;
         DkGpuAddr par = mesh_params(cb, w, 15);
@@ -10018,7 +10085,7 @@ static void mesh_draw(NvnQueueHost *q, const RecMeshDraw *r)
            before the full barrier there: the mesh work only has to be done
            (a wait for idle) and the shader caches invalidated. */
         dkCmdBufBarrier(cb, DkBarrier_Primitives, DkInvalidateFlags_Shader);
-        if (!mesh_prims(q, p, vs, ps, gpu_n, n, par, bvtx, bidx)) {
+        if (!mesh_prims(q, p, vs, ps, vsi != NULL, gpu_n, n, par, bvtx, bidx)) {
             mesh_skip(q, p, "a storage buffer of its pixel shader could not be bound");
             ok = false;
             break;
@@ -10052,6 +10119,12 @@ static void mesh_draw(NvnQueueHost *q, const RecMeshDraw *r)
                  r->ind ? "indirect, record at" : ts ? "tasks" : "workgroups",
                  (unsigned long)(r->ind ? r->ind : r->count), mv, nw, (unsigned)p->mi.max_p,
                  (unsigned)p->mi.verts, cap);
+        if (g_mesh_indexed) {
+            O2N_INFO("NVN: mesh draws so far: %lu batches indexed (%lu mesh shaders with an "
+                     "indexed vertex shader, %lu without)",
+                     (unsigned long)g_mesh_idx_draws, (unsigned long)g_mesh_vsi_found,
+                     (unsigned long)g_mesh_vsi_missing);
+        }
     }
 }
 

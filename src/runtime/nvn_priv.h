@@ -634,7 +634,7 @@ typedef struct {
     uint16_t tex, samp;
 } NvnC2Tex;
 
-typedef struct {
+typedef struct NvnShader {
     DkShader shader;
     uint32_t dk_stage;
     uint32_t scratch; /* per_warp_scratch_sz of the module */
@@ -678,6 +678,12 @@ typedef struct {
     /* A task shader's compute form (O2N_PACK_TASK): never bound as the
        game's compute shader either. */
     uint8_t task;
+    /* gpu_mesh_indexed (nvn_dk.c mesh_vsi): a mesh shader's indexed
+       pass-through vertex shader (pack key ^ O2N_PACK_MESH_VSI_XOR), looked
+       up at its first draw with the switch on: 0 not yet, 1 found (vsi), 2
+       not in the pack. */
+    uint8_t vsi_state;
+    struct NvnShader *vsi;
     /* A pass-through geometry shader's fold recipe (o2n/gsfold.h, the
        pack's shaders.gsfold), NULL none. */
     const O2nGsFold *fold;

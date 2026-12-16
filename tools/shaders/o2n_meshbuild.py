@@ -1,6 +1,6 @@
 """Builds the Switch 1 form of NVN2 mesh shaders (tools/shaders/o2n_mesh.py) from their translation.
 
-usage: o2n_meshbuild.py <uam> <jobs.json> <glsl dir> <out dir>
+usage: o2n_meshbuild.py <uam> <jobs.json> <glsl dir> <out dir> [--indexed-vs]
 
 jobs.json: the translator jobs of the mesh and task shaders (o2n_mesh.job and task_job, with
 "ctl" and "area": the control section and code area files). <glsl dir>: the translator's
@@ -9,6 +9,11 @@ and, for a mesh shader, dksh/<vs key>.dksh (its pass-through vertex shader), met
 meta/<vs key>.json for tools/host/o2n_shpack.py, glsl/ the sources compiled, and failed.txt. The
 pack entry of the compute shader is marked as a mesh or task shader's (o2n_shpack.py: "mesh",
 "task").
+
+--indexed-vs: a mesh shader of 3 vertices a primitive also gets its indexed pass-through vertex
+shader, dksh/<vsi key>.dksh and meta/<vsi key>.json (o2n_mesh.vertex_shader(i, indexed=True)), which
+the runtime's gpu_mesh_indexed draws with. Without it the pack is as before. A mesh shader with
+per-primitive outputs gets none: its draws stay unindexed (o2n_mesh.py).
 """
 import concurrent.futures as cf
 import json
@@ -40,8 +45,9 @@ def write_json(path, obj):
         json.dump(obj, f)
 
 
-def build(uam, gdir, out, j):
-    """One job's shaders, written and compiled; a ValueError or OSError says why not."""
+def build(uam, gdir, out, j, indexed=False):
+    """One job's shaders, written and compiled; a ValueError or OSError says why not. indexed:
+    --indexed-vs."""
     k = j["key"]
     with open(j["ctl"], "rb") as f:
         ctl = f.read()
@@ -69,6 +75,10 @@ def build(uam, gdir, out, j):
     vk = om.vs_key(k)
     compile_one(uam, out, k, om.wrap_compute(src, i), "comp")
     compile_one(uam, out, vk, om.vertex_shader(i), "vert")
+    if indexed and i["verts"] == 3 and not i["primitive"]:
+        ik = om.vsi_key(k)
+        compile_one(uam, out, ik, om.vertex_shader(i, indexed=True), "vert")
+        write_json(os.path.join(out, "meta", ik + ".json"), vs_meta(ik))
     meta["stage"] = "cs"  # its storage buffer table is compute's (the translator's c0_ssbo)
     meta["mesh"] = True
     meta["mesh_words"] = om.words_of(i)
@@ -77,10 +87,13 @@ def build(uam, gdir, out, j):
 
 
 def main():
-    if len(sys.argv) != 5:
+    switches = ("--indexed-vs",)
+    args = [a for a in sys.argv[1:] if a not in switches]
+    if len(args) != 4 or any(a.startswith("--") for a in args):
         print(__doc__.strip(), file=sys.stderr)
         return 2
-    uam, jobs_path, gdir, out = sys.argv[1:5]
+    indexed = "--indexed-vs" in sys.argv[1:]
+    uam, jobs_path, gdir, out = args
     for d in ("dksh", "meta", "glsl"):
         os.makedirs(os.path.join(out, d), exist_ok=True)
     with open(jobs_path) as f:
@@ -88,7 +101,7 @@ def main():
     ok, failed = 0, []
     # uam runs as its own process: one a CPU at a time.
     with cf.ThreadPoolExecutor(os.cpu_count() or 4) as ex:
-        futs = [(j["key"], ex.submit(build, uam, gdir, out, j)) for j in jobs]
+        futs = [(j["key"], ex.submit(build, uam, gdir, out, j, indexed)) for j in jobs]
         for k, f in futs:
             try:
                 f.result()
@@ -97,7 +110,8 @@ def main():
                 failed.append("%s\t%s" % (k, e))
     with open(os.path.join(out, "failed.txt"), "w") as f:
         f.write("".join(line + "\n" for line in failed))
-    print("mesh and task shaders built: %d ok, %d failed" % (ok, len(failed)))
+    print("mesh and task shaders built: %d ok, %d failed%s" % (
+        ok, len(failed), " (with indexed vertex shaders)" if indexed else ""))
     for line in failed[:20]:
         print("FAIL", line)
     return 0 if not failed else 1

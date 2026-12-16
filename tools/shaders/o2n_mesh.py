@@ -25,7 +25,8 @@ its own (prim_spare, counted in words_of, so in the pack's mesh_words), and prim
 word p * words + c of those spare words, taken vertex after vertex (prim_word). The vertex shader
 takes the primitive from gl_VertexID / verts (the draw is not indexed), so each of its vertices
 carries the primitive's values, whatever vertices it shares with others and whichever of them
-provokes a flat attribute.
+provokes a flat attribute. No vsi_key entry is built for them, which leaves their draws unindexed
+with gpu_mesh_indexed on.
 
 Shaders with per-primitive system values (layer, viewport) or shared memory of their own are not
 taken (mesh_info says why).
@@ -56,6 +57,13 @@ t's payload into its input, k as its workgroup number. Task parameters: 0 first 
 A dispatch of no mesh workgroups runs one (meshfix_csh.glsl; the draw takes none of its outputs): in
 a task-fed mesh shader that one only writes its primitives' indices as unused ones, without running
 the body on a payload no task wrote.
+
+gpu_mesh_indexed: with mesh parameter 7 bit 0 set, a mesh shader of 3 vertices a primitive writes
+an unused primitive's indices as its workgroup's vertex 0 (a triangle of no area) instead of
+0xffffffff, so the index words can be drawn as an index buffer with vertex_shader(i, indexed=True)
+(o2n_meshbuild.py --indexed-vs; pack key vsi_key). The GPU's vertex cache then runs the vertex
+shader about once a vertex, not once an index. With the bit clear (the runtime's default) the
+wrapper writes what it wrote before.
 
 Raw global memory goes through the translator's window binding (QueryHostRawWindow), as in the other
 shaders. The wrapper's own storage buffers are bindings 11 to 15 (SB_*): o2n_meshbuild.py refuses a
@@ -331,6 +339,8 @@ def wrap_compute(glsl, i):
     body = bound_loops(_MAIN.sub("void o2n_mesh_body()", glsl))
     nw, max_v, max_p, verts, threads = words_of(i), i["max_v"], i["max_p"], i["verts"], i["threads"]
     out, prim, sv, pw = lay[2] >> 2, lay[3], len(i["vertex"]), len(i["primitive"])
+    # gpu_mesh_indexed (module docstring): an unused triangle as one of no area.
+    unused = "%s0xffffffffu" % ("(o2n_mp[7] & 1u) != 0u ? g * %du : " % max_v if verts == 3 else "")
     live_start = live_end = ""
     copies = "".join("            o2n_mv[o + %du] = shared_memory[b + %du];\n" % (k, k * BLOCK) for k in range(sv))
     prims = ""
@@ -355,9 +365,10 @@ def wrap_compute(glsl, i):
     {{
         // No task launched this workgroup (module docstring): unused primitives only.
         uint g = gl_WorkGroupID.x;
+        uint unused = {unused};
         for (uint n = lid; n < {max_p * verts}u; n += {threads}u)
         {{
-            o2n_mi[g * {max_p * verts}u + n] = 0xffffffffu;
+            o2n_mi[g * {max_p * verts}u + n] = unused;
         }}
     }}
     else
@@ -414,9 +425,10 @@ void main()
         uint b = {out}u + (v >> 5) * {sv * BLOCK}u + (v & 31u);
 {copies}    }}
     uint np = min(shared_memory[{prim >> 2}] >> 24, {max_p}u);
+    uint unused = {unused};
     for (uint n = lid; n < {max_p * verts}u; n += {threads}u)
     {{
-        uint idx = 0xffffffffu;
+        uint idx = unused;
         if (n < np * {verts}u)
         {{
             uint at = {prim + 4}u + n;
@@ -428,8 +440,15 @@ void main()
 """
 
 
-def vertex_shader(i):
-    """The pass-through vertex shader: vertex gl_VertexID's index, then that vertex's words."""
+def vertex_shader(i, indexed=False):
+    """The pass-through vertex shader: vertex gl_VertexID's index, then that vertex's words. Indexed
+    (gpu_mesh_indexed, 3 vertices a primitive only): the draw's index buffer is the index words, so
+    vertex gl_VertexID's words directly; the GPU's vertex cache then runs it once a vertex, not once
+    an index."""
+    if indexed and i["verts"] != 3:
+        raise ValueError("an indexed pass-through vertex shader takes 3 vertices a primitive")
+    if indexed and i["primitive"]:
+        raise ValueError("a primitive with outputs of its own has vertices of its own: no indexed vertex shader")
     nw = words_of(i)
     comps = i["vertex"]
     pos = ["uintBitsToFloat(o2n_mv[b + %du])" % comps.index((None, c)) if (None, c) in comps else ("1.0" if c == 3 else "0.0")
@@ -449,6 +468,17 @@ def vertex_shader(i):
     uint pg = p / {i["max_p"]}u;
     uint pk = (p % {i["max_p"]}u) * {len(prims)}u;
 """ if prims else ""
+    if indexed:
+        return f"""#version 450 core
+// Ounce2NX mesh pass-through vertex shader, indexed (tools/shaders/o2n_mesh.py): {nw} words a vertex.
+layout (binding = {SB_VTX}, std430) readonly buffer _o2n_mv {{ uint o2n_mv[]; }};
+{decl}
+void main()
+{{
+    uint b = uint(gl_VertexID) * {nw}u;
+    gl_Position = vec4({", ".join(pos)});
+{psiz}{sets}}}
+"""
     return f"""#version 450 core
 // Ounce2NX mesh pass-through vertex shader (tools/shaders/o2n_mesh.py): {nw} words a vertex.
 layout (binding = {SB_VTX}, std430) readonly buffer _o2n_mv {{ uint o2n_mv[]; }};
@@ -476,3 +506,12 @@ def vs_key(key):
 
 
 MESH_VS_XOR = 0x6f326e6d65736876  # "o2nmeshv"
+
+
+def vsi_key(key):
+    """The pack key of a mesh shader's indexed pass-through vertex shader (include/o2n/nvn_pack.h
+    O2N_PACK_MESH_VSI_XOR)."""
+    return "%016x" % (int(key, 16) ^ MESH_VSI_XOR)
+
+
+MESH_VSI_XOR = 0x6f326e6d65736869  # "o2nmeshi"

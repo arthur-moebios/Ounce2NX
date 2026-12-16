@@ -160,6 +160,29 @@ pack the game runs with. `name = value` lines; `#` starts a comment.
   it (`off`, the default) the pack has none of them, and the game's mesh
   draws do nothing. Use it for a game whose extraction's `summary.txt`
   counts programs with a mesh shader.
+- `mesh = indexed-vs` (or `mesh = on indexed-vs`) also builds, for each
+  mesh shader of triangles, an indexed pass-through vertex shader, which
+  the runtime draws with when `game.ini` has `gpu_mesh_indexed = on` (see
+  below).
+
+## Mesh draws
+
+A game whose pack has task and mesh shaders (`shaders.ini`, above) has its
+mesh draws run by the runtime as compute work and a draw. These `game.ini`
+lines change how; each is off by default, and a game draws right without
+them.
+
+```
+gpu_mesh_indexed = on
+```
+
+Mesh draws of triangles are drawn indexed, through the indexed vertex
+shader that `mesh = indexed-vs` adds to the pack. The GPU then runs that
+shader about once a vertex, not three times a triangle, which pays off in
+a game that draws much of its scenery with mesh shaders. A mesh shader the
+pack has no indexed vertex shader for (a pack built without
+`indexed-vs`, or a shader with outputs of its own for each primitive) stays
+unindexed.
 
 ## Several updates
 

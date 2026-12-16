@@ -900,6 +900,15 @@ typedef struct {
     bool scene_fxaa;
     uint32_t scene_fxaa_opt;
     uint32_t scene_fxaa_bad_line;
+    /* gpu_mesh_indexed = off | on (off): NVN2 mesh draws of triangles use the
+       indexed pass-through vertex shader of their mesh shader where the
+       shader pack has one (shaders.ini mesh = indexed-vs, o2n_meshbuild.py
+       --indexed-vs; others stay unindexed). The GPU's vertex cache then runs
+       that shader about once a vertex instead of once an index (three a
+       triangle). An invalid line sets mesh_indexed_bad_line; the boot
+       refuses. */
+    uint32_t mesh_indexed;
+    uint32_t mesh_indexed_bad_line;
 } O2nGameInfo;
 
 /* False if the file is missing or has no valid title_id. */
