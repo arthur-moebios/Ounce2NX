@@ -152,9 +152,13 @@ $(OFILES_SRC): $(HFILES_BIN)
 # Code that runs on game threads (SVC gate, IPC trace, crash handler and the
 # helpers they call) must not touch SIMD/FP registers or call newlib. The RomFS
 # builder in romfs.o calls newlib, but only on the launcher thread at boot;
-# its span lookup runs on game threads.
+# its span lookup runs on game threads. heapalias.o maps the aliased heap
+# for the gate's commits on game threads (o2n_heap_map is the commit map
+# function, called with the game's SIMD registers live); pinfault.o's entry
+# runs on the faulting game thread (its helpers' start-up allocates on the
+# launcher thread only).
 GAME_THREAD_OBJS := gate.o ipc.o iface.o gfx.o crash.o log.o util.o romfs.o romfs_io.o \
-                    commit.o nvn_cmd.o s2only.o gamelog.o zerofill.o
+                    commit.o nvn_cmd.o s2only.o gamelog.o zerofill.o heapalias.o pinfault.o
 $(GAME_THREAD_OBJS): CFLAGS += -mgeneral-regs-only -fno-tree-loop-distribute-patterns
 # The NVN entry points (nvn.o, with the format table) run on game threads too,
 # but take floats, so they keep FP registers. They call no libnx or newlib
