@@ -323,6 +323,10 @@ void o2n_nvn_set_map_headroom(uint32_t mib);
 /* gpu_map_quick (o2n/gpumap.h): small GPU maps that fit above the 4 MiB
    floor are made at once instead of waiting for the headroom. */
 void o2n_nvn_set_map_quick(bool on);
+/* gpu_vpool_zero_drop (o2n/config.h): all-zero lazy chunks of a CPU-written
+   physical pool are given back before a virtual pool run over them is
+   deferred. Boot, before the game. */
+void o2n_nvn_set_vpool_zero_drop(bool on);
 /* shader_prefetch_mib (o2n/config.h): 0 keeps 512 entries and 8 MiB. */
 void o2n_nvn_set_shader_prefetch(uint32_t mib);
 
