@@ -6106,6 +6106,18 @@ void o2n_nvn_set_target_barrier(uint32_t mode)
     g_target_barrier = mode != O2N_TARGET_BARRIER_OFF;
 }
 
+/* gpu_copy_barrier (o2n/config.h, ce_order): whether runs of copy-engine
+   commands get full barriers at both ends; whether each queue's last
+   command was in such a run; and how many runs were ordered. */
+static bool g_copy_barrier;
+static bool g_ce_run[NVN_MAX_QUEUES];
+static uint64_t g_ce_runs;
+
+void o2n_nvn_set_copy_barrier(bool on)
+{
+    g_copy_barrier = on;
+}
+
 /* gpu_l2_wait (o2n_nvn_set_l2_wait): bit 1 L2 flushes inside a list (game
    barriers, the runtime's own), bit 2 list ends and lone fences. The
    Switch 1 driver sends SetReference before its L2 cache flush (and none at
@@ -7166,6 +7178,44 @@ static void tc_flush(DkCmdBuf cb, const NvnReplayState *rs)
 {
     if (rs->tc_hw == 1) {
         dkCmdBufTiledCacheOp(cb, DkTiledCacheOp_Flush);
+    }
+}
+
+/* gpu_copy_barrier: called for each record replayed on queue q, before it
+   is sent. deko3d sends texture and buffer copies (and the runtime's buffer
+   clears, which are copies) to the copy engine, which runs beside the 3D and
+   compute work of its queue; nothing orders them unless a barrier does. The
+   Switch 1 driver copies textures with the 2D engine, which the 3D pipeline
+   orders, so a game written for NVN expects a copy to come after the work
+   it recorded before it, and the work after it to see what it copied. In
+   Zelda: Ocarina of Time the colour pass tests depth against a copy of the
+   depth prepass, made right after a depth clear; read back, that target
+   held only the clear value, so no draw passed its depth test.
+   So a run of copies starts with a full barrier (the earlier work done,
+   the tiled cache flushed first, so the copies read what it wrote), and
+   the first command after the run waits for a full barrier too, with the
+   texture and Zcull caches invalidated: a depth target the copy engine
+   wrote is not in the Zcull state its clear left. Each run costs two full
+   GPU waits, which is why it is a profile key. */
+static void ce_order(NvnQueueHost *q, uint32_t op)
+{
+    const uint32_t qi = (uint32_t)(q - g_nvn.queues);
+    const bool ce = op == OP_COPY_BUF || op == OP_COPY_B2T || op == OP_COPY_T2B ||
+                    op == OP_COPY_T2T || op == OP_CLEAR_BUF;
+    if (ce == g_ce_run[qi]) {
+        return;
+    }
+    g_ce_run[qi] = ce;
+    if (ce) {
+        tc_flush(q->cb, &q->rs);
+        dkCmdBufBarrier(q->cb, DkBarrier_Full, 0);
+        if (g_ce_runs++ == 0) {
+            O2N_INFO("NVN: first run of copies (queue %u, record %lu): copies wait for the "
+                     "queue's earlier work, and its later work for them (gpu_copy_barrier on)",
+                     qi + 1, (unsigned long)q->records);
+        }
+    } else {
+        dkCmdBufBarrier(q->cb, DkBarrier_Full, DkInvalidateFlags_Image | DkInvalidateFlags_Zcull);
     }
 }
 
@@ -14655,6 +14705,9 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
             fold_restore(q);
         }
         fold_note_writes(q, op, pl);
+    }
+    if (__builtin_expect(g_copy_barrier, 0)) {
+        ce_order(q, op); /* gpu_copy_barrier: full barriers around a run of copies */
     }
     DkCmdBuf cb = q->cb;
     /* rs->rt_written is set where the cases below start: draws and

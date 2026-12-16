@@ -753,6 +753,18 @@ typedef struct {
        target_barrier_bad_line; the boot refuses. */
     uint32_t target_barrier;
     uint32_t target_barrier_bad_line;
+    /* gpu_copy_barrier = off | on (off): whether each run of copies the
+       copy engine makes (buffer and texture copies, buffer clears) is
+       ordered with the 3D and compute work around it (nvn_dk.c ce_order).
+       deko3d runs those copies beside the queue's other work, where
+       Nintendo's driver orders them; a copy can then read a target before
+       the draws or clear before it have landed, or land after the draws
+       that read it. on: a full barrier before the run and another after it (the
+       texture and Zcull caches invalidated), two GPU waits a run. off keeps
+       the copies unordered, as before. An invalid line sets
+       copy_barrier_bad_line; the boot refuses. */
+    uint32_t copy_barrier;
+    uint32_t copy_barrier_bad_line;
     /* gpu_l2_wait = off | barriers | lists: bit 1 SetReference before each
        L2 cache flush inside a list, as the Switch 1 driver sends it at a
        game barrier (deko3d sends the flush alone); bit 2 also at the end of

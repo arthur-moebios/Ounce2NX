@@ -1687,6 +1687,11 @@ def ini_text(profile):
         info += "# A diagnostic: a GPU timestamp before each draw and dispatch (docs/profile.md).\n"
         info += "gpu_marks = %s\n" % marks
         print("game.ini: gpu_marks = %s" % marks)
+    cb = read_choice(profile, "gpu_copy_barrier", ("off", "on"))
+    if cb:
+        info += ("# Whether each run of copies is ordered with the 3D work around it\n"
+                 "# (docs/profile.md).\ngpu_copy_barrier = %s\n" % cb)
+        print("game.ini: gpu_copy_barrier = %s" % cb)
     for key, choices in CHOICE_KEYS:
         v = read_choice(profile, key, choices)
         if v:
