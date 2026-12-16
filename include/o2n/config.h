@@ -413,6 +413,15 @@ typedef struct {
        game's heap when the runtime maps lazy memory for the GPU; a map that
        would cut into it is refused (what uses it reads the stand-in). */
     uint32_t map_headroom_mib;
+    /* gpu_map_small_headroom_mib = <MiB>, 0..1024: the same, for GPU maps
+       of 1 MiB or less; no line: gpu_map_headroom_mib's value. A small map
+       refused with plenty free leaves the buffers in it reading the
+       stand-in for their life, where a large one is what can starve the
+       game's heap. An invalid line sets small_headroom_bad_line; the boot
+       refuses. */
+    uint32_t small_headroom_mib;
+    bool small_headroom_set;
+    uint32_t small_headroom_bad_line;
     /* gpu_map_quick = off | on (default off): a GPU map of new lazy memory
        at most a quarter of map_headroom_mib that fits above the 4 MiB floor
        is made at once instead of after the service thread's pass and 100 ms

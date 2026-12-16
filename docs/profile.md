@@ -147,6 +147,24 @@ scene_fxaa = @aa:fxaa on
 If the game also has an anti-aliasing pass of its own, patch it off in the
 same choice, so the two don't both run.
 
+## Room kept for small GPU maps
+
+When the runtime maps lazy memory for the GPU, it keeps
+`gpu_map_headroom_mib` (128 MiB by default) free for the game's own heap,
+and refuses a map that would cut into it. A refused map leaves the buffers
+in it reading a stand-in block for their life: they draw wrong, or not at
+all. For maps of 1 MiB or less that is a poor trade, since they hardly
+move the free memory. This line keeps a smaller headroom for them only:
+
+```
+gpu_map_small_headroom_mib = 32
+```
+
+The value is 0 to 1024 (MiB). Without the line, small maps keep
+`gpu_map_headroom_mib`, as before. Use it when the log shows small maps
+refused with plenty of memory free; keep it well above what the game's
+heap needs at a scene load, or the game itself runs out of memory.
+
 ## Several updates
 
 A profile can cover more than one update of a game. Each update gets a

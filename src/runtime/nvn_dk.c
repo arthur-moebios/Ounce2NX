@@ -3103,6 +3103,13 @@ static uint32_t make_device(uint32_t origin, uint32_t depth)
    pages back, so this is kept small. */
 static uint64_t g_map_headroom = 128ull << 20; /* gpu_map_headroom_mib */
 #define GPU_MAP_HEADROOM g_map_headroom
+/* gpu_map_small_headroom_mib: the headroom for maps of GPU_MAP_SMALL or
+   less. A small map refused leaves the buffers in it on the stand-in for
+   their life, while it hardly moves the free memory: one title's run had at
+   least 512 buffers reading the stand-in from a point on, its 4 KiB maps
+   refused with 70 to 147 MiB free. */
+#define GPU_MAP_SMALL (1ull << 20)
+static uint64_t g_map_small_headroom = 128ull << 20;
 /* A GPU map that has waited this many O2N_COMMIT_OOM_WAIT_NS waits (100 ms)
    keeps only GPU_MAP_WAIT_KEEP free and maps its memory piece by piece
    (gpu_commit). */
@@ -3117,9 +3124,10 @@ void o2n_nvn_set_shader_prefetch(uint32_t mib)
     }
 }
 
-void o2n_nvn_set_map_headroom(uint32_t mib)
+void o2n_nvn_set_map_headroom(uint32_t mib, uint32_t small_mib)
 {
     g_map_headroom = (uint64_t)mib << 20;
+    g_map_small_headroom = (uint64_t)small_mib << 20;
 }
 
 /* gpu_uncached_pools (o2n/config.h). */
@@ -3763,7 +3771,9 @@ static uint32_t gpu_commit_as(NvnPoolHost *h, uint32_t slot, uint64_t addr, uint
     u64 used = 0, total = 0;
     svcGetInfo(&used, InfoType_UsedMemorySize, CUR_PROCESS_HANDLE, 0);
     svcGetInfo(&total, InfoType_TotalMemorySize, CUR_PROCESS_HANDLE, 0);
-    uint64_t keep = GPU_MAP_HEADROOM;
+    /* The headroom: gpu_map_headroom_mib, gpu_map_small_headroom_mib for
+       maps of GPU_MAP_SMALL or less. */
+    uint64_t keep = need <= GPU_MAP_SMALL ? g_map_small_headroom : GPU_MAP_HEADROOM;
     /* gpu_map_quick: a block small next to the headroom that fits above the
        floor the waits below end at is mapped now, without the service
        thread's own pass and the 100 ms of waits (o2n/gpumap.h). */

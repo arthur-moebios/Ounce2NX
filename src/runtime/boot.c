@@ -1660,6 +1660,10 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
         FAIL("%s line %u: gpu_uncached_pools must be uncached or cached", O2N_GAME_INFO_NAME,
              gi->uncached_pools_bad_line);
     }
+    if (gi->small_headroom_bad_line) {
+        FAIL("%s line %u: gpu_map_small_headroom_mib must be MiB, 0 to 1024", O2N_GAME_INFO_NAME,
+             gi->small_headroom_bad_line);
+    }
     if (gi->shader_swap_bad_line) {
         FAIL("%s line %u: shader_swap must be '[@<option>] <key> <key> [note]' (an option "
              "declared above, two different keys of 16 hex digits, at most %u lines)",
@@ -2452,7 +2456,14 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
                  "cache (gpu_uncached_pools cached)",
                  O2N_GAME_INFO_NAME);
     }
-    o2n_nvn_set_map_headroom(gi->map_headroom_mib);
+    const uint32_t small_headroom =
+        gi->small_headroom_set ? gi->small_headroom_mib : gi->map_headroom_mib;
+    o2n_nvn_set_map_headroom(gi->map_headroom_mib, small_headroom);
+    if (gi->small_headroom_set) {
+        O2N_INFO("memory: %u MiB kept free for the game when lazy memory is mapped for the GPU "
+                 "in maps of 1 MiB or less (gpu_map_small_headroom_mib)",
+                 small_headroom);
+    }
     o2n_nvn_set_map_quick(gi->map_quick);
     if (gi->map_quick) {
         O2N_INFO("memory: a small GPU map that fits above 4 MiB free is made at once instead of "
