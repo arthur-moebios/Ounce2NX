@@ -853,6 +853,16 @@ def read_max_aniso(path, opts):
     return ([plain] if plain else []) + ["@%s %s" % kv for kv in by_opt.items()]
 
 
+def read_tex_bind_convert(path):
+    """The profile's 'tex_bind_convert = off|on' value (its last line), or
+    None. Every line is checked, as game.ini's reader does."""
+    v = None
+    for at, v in read_key_lines(path, "tex_bind_convert"):
+        if v not in ("off", "on"):
+            die("%s: tex_bind_convert must be on or off" % at)
+    return v
+
+
 def read_scene_fxaa(path, opts):
     """The profile's one 'scene_fxaa = [@<option>] on' line for game.ini (an
     option must be declared above), or None."""
@@ -1660,6 +1670,12 @@ def ini_text(profile):
                  "# their option is on (docs/profile.md).\n")
         info += "".join("gpu_max_anisotropy = %s\n" % v for v in aniso)
         print("game.ini: gpu_max_anisotropy = %s" % ", ".join(aniso))
+    tb = read_tex_bind_convert(profile)
+    if tb:
+        info += ("# Textures the game writes and never flushes, converted when a command\n"
+                 "# binds them (docs/profile.md).\n")
+        info += "tex_bind_convert = %s\n" % tb
+        print("game.ini: tex_bind_convert = %s" % tb)
     fxaa = read_scene_fxaa(profile, options)
     if fxaa:
         info += ("# FXAA on the DLSS stand-in's input, with an option only while it is on\n"
