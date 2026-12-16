@@ -164,6 +164,10 @@ typedef struct {
 
 /* Before game entry. NULL (the default): command 200 goes to the service. */
 void o2n_ipc_set_rom_storage(const O2nIpcRomStorage *rs);
+/* Before game entry. all (ipc_trace = all): every read of that storage is
+   logged (offset and size, to tell which files the game reads), not only
+   the first 16 and the failed ones. */
+void o2n_ipc_set_rom_trace(bool all);
 
 /* ldr:ro, answered by the runtime (src/runtime/ro.c). The game's session is
    a real one (sm GetServiceHandle("ldr:ro")), so its lifetime is the
