@@ -36,6 +36,7 @@
 #include "o2n/vdec.h"
 #include "o2n/npdm.h"
 #include "o2n/nso.h"
+#include "o2n/pacga.h"
 #include "o2n/rewrite.h"
 #include "o2n/s2only.h"
 #include "o2n/nro.h"
@@ -1816,6 +1817,18 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
     memset((void *)(uintptr_t)g_b.src, 0, modules_end);
     g_b.opt.scale_ticks = np->switch2;
     g_b.opt.gate_entry = (uint64_t)(uintptr_t)&o2n_svc_trampoline;
+    /* PACGA (o2n/rewrite.h): one random key for the whole process, set
+       before any game code runs, so a context the game signs on one thread
+       or module checks on every other. */
+    uint64_t pac_key[2];
+    for (unsigned k = 0; k < 2; k++) {
+        rc = svcGetInfo(&pac_key[k], InfoType_RandomEntropy, INVALID_HANDLE, k);
+        if (R_FAILED(rc)) {
+            FAIL("generic PAC key entropy: 0x%x", rc);
+        }
+    }
+    o2n_pacga_set_key(pac_key[0], pac_key[1]);
+    g_b.opt.pacga_entry = (uint64_t)(uintptr_t)&o2n_pacga;
     uint64_t patch_words = 0;
     for (uint32_t m = 0; m < g_b.lay.count; m++) {
         O2nModuleLayout *ml = &g_b.lay.mod[m];
@@ -1839,10 +1852,11 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
         o2n_rewrite_scan((const uint32_t *)(uintptr_t)(g_b.src + ml->offset),
                          ml->hdr.seg[0].size / 4, &g_b.opt, &st);
         O2N_INFO("%-8s build %s at +0x%08lx size 0x%08lx: ret_pac %u nop %u rcpc %u lse %u svc "
-                 "%u tick %u (read+load+scan %lu ms)",
+                 "%u tick %u pacga %u (read+load+scan %lu ms)",
                  ml->name, bid, (unsigned long)ml->offset, (unsigned long)ml->size,
                  st.sites[O2N_SITE_RET_PAC], st.sites[O2N_SITE_NOP], st.sites[O2N_SITE_RCPC],
                  st.sites[O2N_SITE_LSE], st.sites[O2N_SITE_SVC], st.sites[O2N_SITE_TICK],
+                 st.sites[O2N_SITE_PACGA],
                  (unsigned long)(armTicksToNs(armGetSystemTick() - t0) / 1000000));
         if (st.unsupported) {
             FAIL("%s: %u instruction(s) the rewriter cannot translate; first %08x at text+0x%x",

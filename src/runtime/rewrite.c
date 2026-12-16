@@ -134,6 +134,10 @@ static uint32_t e_udiv(unsigned rd, unsigned rn, unsigned rm)
 #define E_MRS_NZCV(rt) (0xD53B4200u | (rt))
 #define E_MSR_NZCV(rt) (0xD51B4200u | (rt))
 
+/* The PACGA stub's frame: x0..x18 and lr in ten pairs, NZCV, 16-byte
+ * aligned. */
+#define PACGA_FRAME 176
+
 /* --- classification ------------------------------------------------------ */
 
 static bool is_lse_amo(uint32_t i)
@@ -173,7 +177,7 @@ int o2n_rewrite_classify(uint32_t i, const O2nRewriteOptions *opt)
         return O2N_SITE_NOP;
     }
     if ((i & 0xFFE0FC00u) == 0x9AC03000u) { /* PACGA: result is data, not a pointer */
-        return O2N_SITE_UNSUPPORTED;
+        return opt && opt->pacga_entry ? O2N_SITE_PACGA : O2N_SITE_UNSUPPORTED;
     }
     if ((i & 0xFF200400u) == 0xF8200400u) { /* LDRAA, LDRAB */
         return O2N_SITE_UNSUPPORTED;
@@ -587,6 +591,70 @@ static bool emit_svc(Asm *a, uint32_t i, uint64_t ret, uint64_t gate)
     return put_b(a, ret);
 }
 
+/* Loads one of PACGA's sources into an AAPCS argument register after the
+ * stub saved x0..x18 and lr: those come from their slots in the frame, x19..fp
+ * are as they were. PACGA's first source register 31 is XZR, its second SP
+ * (the stub's frame lies below the game's SP). */
+static void pacga_argument(Asm *a, unsigned dest, unsigned source, bool sp)
+{
+    if (source == REG_ZR) {
+        put(a, sp ? e_add_imm(dest, REG_SP, PACGA_FRAME) : e_movz(true, dest, 0));
+    } else if (source <= 18 || source == 30) {
+        put(a, e_ldr_off(dest, (source == 30 ? 19 : source) * 8));
+    } else {
+        put(a, e_mov(true, dest, source));
+    }
+}
+
+/* PACGA Xd, Xn, Xm|SP: a generic authentication code of Xn with modifier
+ * Xm in the upper 32 bits of Xd, the lower 32 bits zero. The Switch 1's
+ * ARMv8.0 CPU has no PAC, and its decoder refuses the instruction. Unlike
+ * the pointer forms (PACIA and the rest, which become NOP), its result is
+ * data: the SDK signs a saved context with it and compares the code when it
+ * goes back to it, so it must give a value that is the same for the same
+ * inputs and differs for others. The stub calls the runtime's helper
+ * (o2n/pacga.h; built with general registers only, so the SIMD and FP state
+ * needs no save) with every register the AAPCS lets it change saved, and the
+ * flags too. The helper's address is a literal at the start of the stub,
+ * 8-byte aligned as the SVC stub's. */
+static bool emit_pacga(Asm *a, uint32_t i, uint64_t ret, uint64_t helper)
+{
+    if (!helper) {
+        return false;
+    }
+    uint64_t literal = pc(a);
+    put(a, (uint32_t)helper);
+    put(a, (uint32_t)(helper >> 32));
+    unsigned regs[20];
+    for (unsigned r = 0; r < 19; r++) {
+        regs[r] = r;
+    }
+    regs[19] = 30;
+    /* x0..x18 and lr in ten pairs (lr in slot 19), NZCV at 160. */
+    put(a, e_stp_pre(0, 1, -PACGA_FRAME));
+    for (unsigned pair = 1; pair < 10; pair++) {
+        put(a, e_stp_off(regs[pair * 2], regs[pair * 2 + 1], (int)pair * 16));
+    }
+    put(a, E_MRS_NZCV(9));
+    put(a, 0xF9000000u | (20u << 10) | (REG_SP << 5) | 9u); /* str x9, [sp, #160] */
+    pacga_argument(a, 0, (i >> 5) & 31, false);
+    pacga_argument(a, 1, (i >> 16) & 31, true);
+    int64_t delta = (int64_t)(literal - pc(a));
+    put(a, 0x58000000u | (((uint32_t)(delta >> 2) & 0x7FFFFu) << 5) | 16u); /* ldr x16, =helper */
+    put(a, 0xD63F0200u);                                                    /* blr x16 */
+    unsigned rd = i & 31;
+    if (rd <= 18 || rd == 30) {
+        /* Into Rd's slot: the restore below loads it. */
+        put(a, 0xF9000000u | ((rd == 30 ? 19u : rd) << 10) | (REG_SP << 5)); /* str x0 */
+    } else if (rd != REG_ZR) {
+        put(a, e_mov(true, rd, 0)); /* x19..x29: the helper kept them */
+    }
+    put(a, e_ldr_off(9, 160));
+    put(a, E_MSR_NZCV(9));
+    restore_scratch(a, regs, 20, PACGA_FRAME);
+    return put_b(a, ret);
+}
+
 size_t o2n_rewrite_stub_words(uint32_t insn, const O2nRewriteOptions *opt)
 {
     switch (o2n_rewrite_classify(insn, opt)) {
@@ -596,6 +664,8 @@ size_t o2n_rewrite_stub_words(uint32_t insn, const O2nRewriteOptions *opt)
         return 9 + 1; /* + alignment pad */
     case O2N_SITE_TICK:
         return 8;
+    case O2N_SITE_PACGA:
+        return 32 + 1; /* + alignment pad */
     default:
         return 0;
     }
@@ -623,6 +693,13 @@ long o2n_rewrite_emit(uint32_t insn, uint64_t site_addr, uint64_t stub_addr,
         }
         entry = (long)a.n + 2;
         ok = emit_svc(&a, insn, ret, opt ? opt->gate_entry : 0);
+        break;
+    case O2N_SITE_PACGA:
+        if (pc(&a) & 7) {
+            put(&a, A64_UDF);
+        }
+        entry = (long)a.n + 2; /* past the helper's address */
+        ok = emit_pacga(&a, insn, ret, opt ? opt->pacga_entry : 0);
         break;
     default:
         ok = false;
@@ -708,8 +785,8 @@ int o2n_rewrite_apply(O2nRewriteTarget *t, const O2nRewriteOptions *opt, O2nRewr
 
 const char *o2n_site_kind_name(int kind)
 {
-    static const char *const names[O2N_SITE_KINDS] = {"ret_pac", "nop", "rcpc",
-                                                      "lse",     "svc", "tick"};
+    static const char *const names[O2N_SITE_KINDS] = {"ret_pac", "nop", "rcpc", "lse",
+                                                      "svc",     "tick", "pacga"};
     if (kind >= 0 && kind < O2N_SITE_KINDS) {
         return names[kind];
     }

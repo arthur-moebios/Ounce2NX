@@ -15,6 +15,8 @@
  *   tick     MRS CNTPCT_EL0/CNTVCT_EL0 -> stub that rescales the counter
  *            (Switch 2 SDKs convert ticks at 31.25 MHz; the Switch 1
  *            counter runs at 19.2 MHz)
+ *   pacga    PACGA -> stub that calls the runtime's generic PAC helper
+ *            (o2n/pacga.h); without one PACGA stays unsupported
  *
  * HINT-space instructions (PACIASP, PACIBSP, AUTIASP, AUTIBSP, PACIAZ, ...,
  * XPACLRI, BTI) already execute as NOP on ARMv8.0 and are left untouched.
@@ -39,6 +41,7 @@ typedef enum {
     O2N_SITE_LSE,
     O2N_SITE_SVC,
     O2N_SITE_TICK,
+    O2N_SITE_PACGA,
     O2N_SITE_KINDS,
 } O2nSiteKind;
 
@@ -46,8 +49,9 @@ typedef enum {
 #define O2N_SITE_UNSUPPORTED (-2)
 
 typedef struct {
-    bool scale_ticks;    /* rewrite counter reads (Switch 2 modules) */
-    uint64_t gate_entry; /* absolute address of o2n_svc_trampoline */
+    bool scale_ticks;     /* rewrite counter reads (Switch 2 modules) */
+    uint64_t gate_entry;  /* absolute address of o2n_svc_trampoline */
+    uint64_t pacga_entry; /* integer-only generic PAC helper, or 0 to reject PACGA */
 } O2nRewriteOptions;
 
 typedef struct {
