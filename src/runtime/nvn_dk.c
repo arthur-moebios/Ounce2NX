@@ -12629,6 +12629,17 @@ void o2n_nvn_set_render_cond(uint32_t mode)
     g_render_cond = mode != O2N_RENDER_COND_OFF;
 }
 
+/* gpu_depth_equal (o2n/config.h): the game's depth states that test equal
+   without writing depth are bound testing less or equal; how many binds
+   were. */
+static bool g_depth_lequal;
+static uint64_t g_depth_lequal_binds;
+
+void o2n_nvn_set_depth_equal(bool lequal)
+{
+    g_depth_lequal = lequal;
+}
+
 /* deko3d 0.5.0's dkCmdBufCopyImage reads its source from the view's first
    layer or slice whatever the source rectangle's z (dk_image.cpp: srcZ = z;
    its copy into a buffer adds srcRect->z). copy_slices: slices of a 3D
@@ -14953,9 +14964,20 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
         const RecWords *r = pl;
         DkDepthStencilState d;
         memcpy(&d, r->words, 8);
-        dkCmdBufBindDepthStencilState(cb, &d);
-        rs->ds = d;
+        rs->ds = d; /* the game's, as the pass summaries show it */
         rs->have_ds = 1;
+        /* gpu_depth_equal lequal: a colour pass drawn with depth equal
+           against a depth prepass loses the fragments whose depth comes out
+           a little nearer than the prepass's; less or equal keeps them. */
+        if (g_depth_lequal && d.depthTestEnable && !d.depthWriteEnable &&
+            d.depthCompareOp == DkCompareOp_Equal) {
+            d.depthCompareOp = DkCompareOp_Lequal;
+            if (!g_depth_lequal_binds++) {
+                O2N_INFO("NVN: the game's first depth state that tests equal without writing "
+                         "depth is bound testing less or equal (gpu_depth_equal lequal)");
+            }
+        }
+        dkCmdBufBindDepthStencilState(cb, &d);
         break;
     }
     case OP_POLYGON: {

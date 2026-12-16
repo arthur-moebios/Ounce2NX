@@ -658,6 +658,18 @@ def read_render_condition(path):
     return v
 
 
+def read_depth_equal(path):
+    """The profile's 'gpu_depth_equal = equal|lequal' value, or None."""
+    lines = read_key_lines(path, "gpu_depth_equal")
+    if not lines:
+        return None
+    at, v = lines[-1]
+    v = v.strip()
+    if v not in ("equal", "lequal"):
+        die("%s: gpu_depth_equal must be equal or lequal" % at)
+    return v
+
+
 def read_sync_ahead(path):
     """The profile's 'gpu_sync_ahead = off|on|alternate' value, or None."""
     lines = read_key_lines(path, "gpu_sync_ahead")
@@ -1601,6 +1613,11 @@ def ini_text(profile):
                  "# the GPU (docs/profile.md).\n")
         info += "gpu_render_condition = %s\n" % rc
         print("game.ini: gpu_render_condition = %s" % rc)
+    deq = read_depth_equal(profile)
+    if deq:
+        info += "# The depth test of draws that test depth equal without writing it.\n"
+        info += "gpu_depth_equal = %s\n" % deq
+        print("game.ini: gpu_depth_equal = %s" % deq)
     sa = read_sync_ahead(profile)
     if sa:
         info += ("# Whether sync waits of frames that are not shown are answered before\n"

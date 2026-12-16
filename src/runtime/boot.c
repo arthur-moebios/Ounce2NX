@@ -1648,6 +1648,10 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
         FAIL("%s line %u: gpu_render_condition must be on, off or alternate",
              O2N_GAME_INFO_NAME, gi->render_cond_bad_line);
     }
+    if (gi->depth_equal_bad_line) {
+        FAIL("%s line %u: gpu_depth_equal must be equal or lequal", O2N_GAME_INFO_NAME,
+             gi->depth_equal_bad_line);
+    }
     if (gi->tiled_cache_bad_line) {
         FAIL("%s line %u: gpu_tiled_cache must be off, on or alternate", O2N_GAME_INFO_NAME,
              gi->tiled_cache_bad_line);
@@ -2415,6 +2419,12 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
                      ? "is off: everything is drawn"
                      : "is on and off in turns (alternate)",
                  gi->render_cond == O2N_RENDER_COND_OFF ? "off" : "alternate");
+    }
+    o2n_nvn_set_depth_equal(gi->depth_equal != 0);
+    if (gi->depth_equal) {
+        O2N_INFO("%s: the game's draws that test depth equal without writing it test less or "
+                 "equal (gpu_depth_equal lequal)",
+                 O2N_GAME_INFO_NAME);
     }
     o2n_nvn_set_sync_ahead(gi->sync_ahead);
     if (gi->sync_ahead != O2N_SYNC_AHEAD_OFF) {

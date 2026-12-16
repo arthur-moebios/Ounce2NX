@@ -147,6 +147,23 @@ scene_fxaa = @aa:fxaa on
 If the game also has an anti-aliasing pass of its own, patch it off in the
 same choice, so the two don't both run.
 
+## Draws that test depth equal
+
+Some games draw the scene's depth first and then their colour pass with
+depth equal against it, without writing depth. If such a game shows black
+edges or holes where the colour pass drew nothing, the colour fragments'
+depth may not come out exactly as the depth pass's. This line has the draws
+that test depth equal without writing depth test less or equal instead:
+
+```
+gpu_depth_equal = lequal
+```
+
+It can also draw geometry the game keeps out with the equal test: in Zelda:
+Ocarina of Time it drew large black shapes over doorways and stairs, and the
+profile there keeps the default. Without the line, or with
+`gpu_depth_equal = equal`, the game's test is kept, as before.
+
 ## Several updates
 
 A profile can cover more than one update of a game. Each update gets a

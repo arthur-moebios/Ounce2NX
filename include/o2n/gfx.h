@@ -304,6 +304,10 @@ void o2n_nvn_set_async_submit(bool on);
    game. */
 void o2n_nvn_set_render_cond(uint32_t mode);
 
+/* gpu_depth_equal (o2n/config.h): true for lequal, the game's draws that test
+   depth equal without writing it test less or equal. Boot, before the game. */
+void o2n_nvn_set_depth_equal(bool lequal);
+
 /* gpu_sync_ahead (o2n/config.h, O2N_SYNC_AHEAD_*). Boot, before the game. */
 void o2n_nvn_set_sync_ahead(uint32_t mode);
 /* gpu_frame_ahead (o2n/config.h, O2N_FRAME_AHEAD_*). Boot, before the game. */

@@ -900,6 +900,16 @@ typedef struct {
     bool scene_fxaa;
     uint32_t scene_fxaa_opt;
     uint32_t scene_fxaa_bad_line;
+    /* gpu_depth_equal = equal | lequal (equal): the depth test of the game's
+       draws that test depth equal without writing depth. A game can draw a
+       depth prepass and then its colour pass with depth equal against it;
+       a fragment whose depth comes out a little different from the
+       prepass's then draws nothing. lequal binds such depth states testing
+       less or equal, so those fragments draw, and so does any geometry the
+       game kept out with the equal test. equal keeps the game's test. An
+       invalid line sets depth_equal_bad_line; the boot refuses. */
+    uint32_t depth_equal;
+    uint32_t depth_equal_bad_line;
 } O2nGameInfo;
 
 /* False if the file is missing or has no valid title_id. */
