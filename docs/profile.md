@@ -165,8 +165,9 @@ It stays cached until the game ends the pool or copies into it again. GPU
 writes into the pool other than such a copy are not followed, so a game that
 uses one pool for both must leave this off. When the game ends such a pool,
 the log says how long it stood and how much CPU time its thread spent (up
-to 24 lines), with the switch on or off.
-Without the line, or with `off`, the pool stays uncached, as before.
+to 24 lines).
+Without the line, or with `off`, the pool stays uncached and nothing is
+followed or logged, as before.
 
 ## Several updates
 

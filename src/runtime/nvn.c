@@ -1053,8 +1053,10 @@ const uint8_t *o2n_nvn_gpu_to_cpu(uint64_t gpu, uint64_t size)
  * copy before that wait, or one from another thread, stays uncached: the wait
  * seen may not cover it. Other GPU writes into the pool after that are not
  * seen here: a game with a pool for both must leave this off. Followed and
- * timed either way (RB_LINES lines a run). Game threads; the lock covers the
- * table, and an entry's steps are its thread's. */
+ * timed (RB_LINES lines a run) only with the setting on: with it off nothing
+ * is recorded, the other steps see an empty table and return at once, and
+ * the log is the same as without the setting. Game threads; the lock covers
+ * the table, and an entry's steps are its thread's. */
 #define RB_MAX 8u
 #define RB_MIN_BYTES (1ull << 20)
 #define RB_LINES 24u
@@ -1112,9 +1114,14 @@ static bool rb_attr(uint8_t *mem, uint64_t size, bool cached)
 }
 
 /* A texture copy of n bytes to GPU address dst was recorded. Only pools with
-   one GPU memory block over all of them (o2n_nvn_gpu_to_cpu). */
+   one GPU memory block over all of them (o2n_nvn_gpu_to_cpu). Nothing with
+   gpu_readback_cached off: no entry, so rb_submitted, rb_finished and
+   rb_pool_gone (g_rb_live 0) do nothing and log nothing either. */
 static void rb_recorded(uint64_t dst, uint64_t n)
 {
+    if (!g_rb_on) {
+        return;
+    }
     const uint8_t *c = n >= RB_MIN_BYTES ? o2n_nvn_gpu_to_cpu(dst, n) : NULL;
     const NvnPoolHost *h = NULL;
     uint32_t slot = 0;
