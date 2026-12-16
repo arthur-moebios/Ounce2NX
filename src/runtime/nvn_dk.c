@@ -9636,8 +9636,11 @@ static bool meshfix_ready(void)
    parameter block at par gets the dispatch's and the draw's indirect
    arguments (shaders/meshfix_csh.glsl). A full barrier after it: the
    indirect dispatch and draw read those arguments through the command
-   front end, which must not fetch them before the shader ran; the L2
-   invalidation writes them back to memory. */
+   front end, which must not fetch them before the shader ran. No L2
+   invalidation: the GPU's own units, the front end included, all go
+   through that cache, so it would only write dirty lines back and leave
+   the next steps reading from memory (the game's own barriers have none
+   either, unless they ask for it). */
 static void meshfix_run(DkCmdBuf cb, DkGpuAddr rec, DkGpuAddr par)
 {
     const DkShader *f = &g_meshfix;
@@ -9645,7 +9648,7 @@ static void meshfix_run(DkCmdBuf cb, DkGpuAddr rec, DkGpuAddr par)
     DkBufExtents b[2] = {{rec, 8}, {par, MESH_PAR}};
     dkCmdBufBindStorageBuffers(cb, DkStage_Compute, 0, b, 2);
     dkCmdBufDispatchCompute(cb, 1, 1, 1);
-    dkCmdBufBarrier(cb, DkBarrier_Full, DkInvalidateFlags_Shader | DkInvalidateFlags_L2Cache);
+    dkCmdBufBarrier(cb, DkBarrier_Full, DkInvalidateFlags_Shader);
 }
 
 static bool mesh_ring_made(NvnQueueHost *q)
@@ -9970,8 +9973,13 @@ static void mesh_draw(NvnQueueHost *q, const RecMeshDraw *r)
             } else {
                 dkCmdBufDispatchCompute(cb, tn, 1, 1);
             }
-            /* meshfix and the mesh workgroups read what the tasks wrote. */
-            dkCmdBufBarrier(cb, DkBarrier_Full, DkInvalidateFlags_Shader | DkInvalidateFlags_L2Cache);
+            /* meshfix and the mesh workgroups read what the tasks wrote from
+               shaders, not through the command front end: the tasks only
+               have to be done (deko3d's primitives barrier, a wait for idle
+               that also waits for compute work) and the shader caches
+               invalidated. A full barrier with an L2 invalidation cost the
+               fork about 5.5 ms a frame over some 100 task-fed draws. */
+            dkCmdBufBarrier(cb, DkBarrier_Primitives, DkInvalidateFlags_Shader);
             /* The mesh workgroups the tasks reserved, {count, 0}, to the
                mesh dispatch and the draw. */
             meshfix_run(cb, tpar + 48, par);
@@ -10005,8 +10013,11 @@ static void mesh_draw(NvnQueueHost *q, const RecMeshDraw *r)
         } else {
             dkCmdBufDispatchCompute(cb, n, 1, 1);
         }
-        /* The draw's vertex shader reads what the workgroups wrote. */
-        dkCmdBufBarrier(cb, DkBarrier_Full, DkInvalidateFlags_Shader);
+        /* The draw reads the workgroups' vertices and indices from its
+           vertex shader, and its indirect arguments were written by meshfix
+           before the full barrier there: the mesh work only has to be done
+           (a wait for idle) and the shader caches invalidated. */
+        dkCmdBufBarrier(cb, DkBarrier_Primitives, DkInvalidateFlags_Shader);
         if (!mesh_prims(q, p, vs, ps, gpu_n, n, par, bvtx, bidx)) {
             mesh_skip(q, p, "a storage buffer of its pixel shader could not be bound");
             ok = false;
