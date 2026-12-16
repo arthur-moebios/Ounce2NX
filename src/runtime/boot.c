@@ -541,6 +541,41 @@ static void log_limits(const char *when)
     O2N_INFO("limits %s (used/max):%s", when, line);
 }
 
+/* A Switch 1 application has 96 threads (pm's application resource limit).
+   A Switch 2 game can want nearly all of them (Zelda: Ocarina of Time, 93
+   by its first movie), and the runtime holds a few. pm:shell
+   BoostApplicationThreadResourceLimit (11.0.0+) raises the application
+   limit by the extra threads pm holds back for it, once per boot of the
+   console; the system makes the same call itself when its
+   application_extra_thread setting is on. Where pm has none to give, the
+   limit stays as it was. Logged with the limit before and after. */
+static void boost_threads(void)
+{
+    s64 before = -1, after = -1;
+    u64 h = 0;
+    bool have = R_SUCCEEDED(svcGetInfo(&h, InfoType_ResourceLimit, INVALID_HANDLE, 0)) && h;
+    if (have) {
+        svcGetResourceLimitLimitValue(&before, (Handle)h, LimitableResource_Threads);
+    }
+    Result rc = pmshellInitialize();
+    if (R_SUCCEEDED(rc)) {
+        rc = pmshellBoostApplicationThreadResourceLimit();
+        pmshellExit();
+    }
+    if (have) {
+        svcGetResourceLimitLimitValue(&after, (Handle)h, LimitableResource_Threads);
+        svcCloseHandle((Handle)h);
+    }
+    if (R_SUCCEEDED(rc)) {
+        O2N_INFO("threads: pm:shell BoostApplicationThreadResourceLimit: limit %ld -> %ld",
+                 (long)before, (long)after);
+    } else {
+        O2N_ERR("threads: pm:shell BoostApplicationThreadResourceLimit: 0x%x; the limit stays "
+                "%ld",
+                rc, (long)before);
+    }
+}
+
 /* libnx: 0 = for an NSO, keep the applet open until process exit and leave
    through ISelfController Exit; 2 = close it when appletExit is called. */
 extern u32 __nx_applet_exit_mode;
@@ -2835,6 +2870,7 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
     o2n_saltynx_find();
     handheld_clocks(gi);   /* needs sm, which closes below */
     o2n_nvn_clocks_open(); /* needs sm, which closes below */
+    boost_threads();       /* needs sm too */
     boot_step("closing the launcher's applet");
     __nx_applet_exit_mode = 2;
     appletExit();
