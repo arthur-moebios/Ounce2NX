@@ -25,6 +25,7 @@
 #include "o2n/iface.h"
 #include "o2n/log.h"
 #include "o2n/s2only.h"
+#include "o2n/spin.h"
 #include "o2n/util.h"
 
 #define FIRST(what)                                                                                \
@@ -34,6 +35,232 @@
             O2N_INFO("s2only: " what);                                                             \
         }                                                                                          \
     } while (0)
+
+/* --- nn::chat (GameChat) ------------------------------------------------------ */
+
+void o2n_s2_chat_initialize(void)
+{
+    FIRST("nn::chat::Initialize: no GameChat on a Switch 1, no active room");
+}
+
+void o2n_s2_chat_finalize(void)
+{
+    /* The caller owns the room event and finalizes its video storage. */
+}
+
+bool o2n_s2_chat_is_chatting(void)
+{
+    return false;
+}
+
+/* GameChat is absent, so no RTC screen/audio capture exists to change.
+   The caller still owns its independent screenshot/recording restrictions.
+   This is a void SDK setter, not a successful network operation. */
+void o2n_s2_chat_screen_sharing_mode(int mode)
+{
+    if (mode != 0 && mode != 1) {
+        static bool once;
+        if (!__atomic_exchange_n(&once, true, __ATOMIC_RELAXED)) {
+            O2N_ERR("nn::chat::SetScreenSharingMode: unknown offline mode %d", mode);
+        }
+        return;
+    }
+    FIRST("nn::chat::SetScreenSharingMode: no active RTC capture on Switch 1");
+}
+
+/* Empty offline room snapshot. Only a verified SDK extent is supplied
+   by the hook installer; do not touch unknown output layouts. */
+bool o2n_s2_chat_room_info(void *out, size_t bytes)
+{
+    if (!out || !bytes || bytes > 4096) return false;
+    o2n_memset(out, 0, bytes);
+    return true;
+}
+
+void o2n_s2_chat_full_screen(bool show_applet)
+{
+    if (show_applet) {
+        FIRST("nn::chat: full-screen camera applet unavailable offline");
+    }
+}
+
+void o2n_s2_chat_end_full_screen(void)
+{
+    /* No RTC layout customization session exists. */
+}
+
+void o2n_s2_chat_set_sharing_key(const void *key)
+{
+    (void)key;
+    FIRST("nn::chat: sharing key not sent; no active offline room");
+}
+
+void o2n_s2_chat_clear_sharing_key(void)
+{
+    /* Nothing was sent to a service. */
+}
+
+/* A video object owns opaque handles to blank frames. The NVN native-image
+   hooks resolve their dimensions and give the textures actual GPU storage.
+   Retiring the video invalidates the handles even if its slot is reused. */
+enum { CHAT_GROUPS = 16, CHAT_FRAMES = 4, CHAT_GROUP_SHIFT = 2, CHAT_SERIAL_SHIFT = 6 };
+typedef struct {
+    const uint32_t *owner;
+    uint32_t token;
+    int32_t width, height;
+    uint32_t count;
+} ChatVideo;
+static ChatVideo g_chat_video[CHAT_GROUPS];
+static uint32_t g_chat_serial;
+static O2nSpin g_chat_lock = O2N_SPIN_INIT;
+
+static ChatVideo *chat_video(uint32_t token)
+{
+    ChatVideo *entry = &g_chat_video[(token >> CHAT_GROUP_SHIFT) & (CHAT_GROUPS - 1)];
+    return token && entry->token == token ? entry : NULL;
+}
+
+size_t o2n_s2_chat_video_size(int width, int height, int count)
+{
+    /* The SDK's caller provides page-aligned work storage. With the camera
+       absent, only the NVN textures need pixel memory. */
+    return width >= 32 && width <= 1920 && height >= 32 && height <= 1080 &&
+                   count >= 1 && count <= CHAT_FRAMES
+               ? 0x1000u
+               : 0;
+}
+
+void o2n_s2_chat_video_initialize(uint32_t *video, int width, int height, int count,
+                                  void *work, size_t size)
+{
+    if (!video) {
+        return;
+    }
+    size_t required = o2n_s2_chat_video_size(width, height, count);
+    if (!required || !work || ((uintptr_t)work & 0xfff) || size < required) {
+        O2N_ERR("nn::chat: invalid camera storage arguments (%dx%d x%d)", width, height, count);
+        return;
+    }
+    o2n_spin_lock(&g_chat_lock);
+    *video = 0;
+    for (uint32_t i = 0; i < CHAT_GROUPS; i++) {
+        if (g_chat_video[i].owner == video) {
+            g_chat_video[i] = (ChatVideo){0};
+            break;
+        }
+    }
+    for (uint32_t i = 0; i < CHAT_GROUPS; i++) {
+        if (!g_chat_video[i].token) {
+            uint32_t token = 0x80000000u | ((++g_chat_serial & 0x1ffffffu) << CHAT_SERIAL_SHIFT) |
+                             (i << CHAT_GROUP_SHIFT);
+            g_chat_video[i] = (ChatVideo){video, token, width, height, (uint32_t)count};
+            *video = token;
+            break;
+        }
+    }
+    o2n_spin_unlock(&g_chat_lock);
+    if (!*video) {
+        O2N_ERR("nn::chat: camera storage slots exhausted");
+    } else {
+        FIRST("nn::chat: camera storage initialized with blank frames");
+    }
+}
+
+void o2n_s2_chat_video_finalize(uint32_t *video)
+{
+    o2n_spin_lock(&g_chat_lock);
+    ChatVideo *entry = video ? chat_video(*video) : NULL;
+    if (entry && entry->owner == video) {
+        *entry = (ChatVideo){0};
+        *video = 0;
+    }
+    o2n_spin_unlock(&g_chat_lock);
+}
+
+uint32_t o2n_s2_chat_video_image(const uint32_t *video, int index)
+{
+    o2n_spin_lock(&g_chat_lock);
+    const ChatVideo *entry = video ? chat_video(*video) : NULL;
+    uint32_t handle = entry && entry->owner == video && (uint32_t)index < entry->count
+                          ? entry->token | (uint32_t)index
+                          : 0;
+    o2n_spin_unlock(&g_chat_lock);
+    return handle;
+}
+
+bool o2n_s2_chat_image_size(uint32_t handle, int32_t *width, int32_t *height)
+{
+    o2n_spin_lock(&g_chat_lock);
+    uint32_t index = handle & (CHAT_FRAMES - 1);
+    const ChatVideo *entry = chat_video(handle - index);
+    bool valid = entry && index < entry->count;
+    if (valid) {
+        *width = entry->width;
+        *height = entry->height;
+    }
+    o2n_spin_unlock(&g_chat_lock);
+    return valid;
+}
+
+/* No camera producer exists on this offline path. A request for an existing
+   immutable blank frame does not write the image, so its completion is
+   exactly the input dependency, not a newly signaled fence. */
+bool o2n_s2_chat_request_blank(void *out, const uint32_t *video, int index,
+                               uint64_t pre_lo, uint64_t pre_hi)
+{
+    if (!out || !o2n_s2_chat_video_image(video, index)) return false;
+    o2n_wr64(out, pre_lo);
+    o2n_wr64((uint8_t *)out + 8, pre_hi);
+    return true;
+}
+
+void o2n_s2_chat_start_local(void)
+{
+    FIRST("nn::chat: local camera has only immutable blank frames offline");
+}
+
+void o2n_s2_chat_stop_local(void)
+{
+    /* No producer to stop. */
+}
+
+uint32_t o2n_s2_chat_start_remote(const void *account)
+{
+    (void)account;
+    /* The qualified SDK maps unavailable remote streams to this result. */
+    FIRST("nn::chat: remote camera unavailable (0x4e2)");
+    return 0x4e2u;
+}
+
+void o2n_s2_chat_stop_remote(const void *account)
+{
+    (void)account;
+    /* No remote stream was started. */
+}
+
+/* No compatible library applet exists. The original applet helpers return
+   0x32e2 if the applet did not accept the request. Do not report a successful
+   chat start or configuration, or retain the supplied account ID. */
+#define CHAT_RC_APPLET_CANCELLED 0x32e2u
+
+uint32_t o2n_s2_chat_show_start(const void *uid)
+{
+    (void)uid;
+    FIRST("nn::chat: start applet unavailable; request cancelled");
+    return CHAT_RC_APPLET_CANCELLED;
+}
+
+void o2n_s2_chat_show_guide(void)
+{
+    FIRST("nn::chat: camera sharing guide unavailable offline");
+}
+
+uint32_t o2n_s2_chat_show_config(uint32_t mode)
+{
+    (void)mode;
+    FIRST("nn::chat: camera configuration applet unavailable; request cancelled");
+    return CHAT_RC_APPLET_CANCELLED;
+}
 
 /* --- nn::streamplay (GameShare) ------------------------------------------------ */
 
@@ -210,18 +437,57 @@ void o2n_s2_jcms_stop(const uint32_t *handle)
     FIRST("nn::hid::StopJcms: no sensor to stop");
 }
 
+/* SDK 21 initializes and queries the pointer ranges even with no mouse.
+   Publish the two dimensions together for reads on other game threads. */
+static uint64_t g_nmouse_ranges;
+
+void o2n_s2_nmouse_set_ranges(int w, int h)
+{
+    uint64_t ranges = (uint32_t)w | ((uint64_t)(uint32_t)h << 32);
+    __atomic_store_n(&g_nmouse_ranges, ranges, __ATOMIC_RELAXED);
+}
+
+void o2n_s2_nmouse_get_ranges(int *w, int *h)
+{
+    uint64_t ranges = __atomic_load_n(&g_nmouse_ranges, __ATOMIC_RELAXED);
+    *w = (int32_t)ranges;
+    *h = (int32_t)(ranges >> 32);
+}
+
 void o2n_s2_nmouse_initialize(void *work, size_t size, int w, int h)
 {
     (void)work;
     (void)size;
-    (void)w;
-    (void)h;
+    o2n_s2_nmouse_set_ranges(w, h);
     FIRST("nn::hid::InitializeNmouse: no Joy-Con 2 mouse pointer on a Switch 1");
+}
+
+void o2n_s2_nmouse_initialize_typed(void *work, size_t size, int w, int h, uint32_t type)
+{
+    (void)type;
+    o2n_s2_nmouse_initialize(work, size, w, h);
 }
 
 void o2n_s2_nmouse_finalize(void)
 {
-    FIRST("nn::hid::FinalizeNmouse: nothing to release");
+    o2n_s2_nmouse_set_ranges(0, 0);
+    FIRST("nn::hid::FinalizeNmouse: pointer ranges cleared");
+}
+
+void o2n_s2_nmouse_movement_area(int x, int y, int w, int h)
+{
+    (void)x;
+    (void)y;
+    (void)w;
+    (void)h;
+    FIRST("nn::hid::SetNmousePointerMovementArea: no pointer device");
+}
+
+bool o2n_s2_nmouse_standard(uint64_t *out)
+{
+    (void)out;
+    FIRST("nn::hid::GetStandardMouseNmouseHandle: no pointer device");
+    return false;
 }
 
 void o2n_s2_nmouse_sources(uint32_t types)

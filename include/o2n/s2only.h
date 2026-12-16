@@ -33,13 +33,43 @@ void o2n_s2_jcms_state(void *out, const uint32_t *handle);
 int o2n_s2_jcms_states(void *out, int n, const uint32_t *handle);
 void o2n_s2_jcms_stop(const uint32_t *handle);
 void o2n_s2_nmouse_initialize(void *work, size_t size, int w, int h);
+void o2n_s2_nmouse_initialize_typed(void *work, size_t size, int w, int h, uint32_t type);
 void o2n_s2_nmouse_finalize(void);
+void o2n_s2_nmouse_set_ranges(int w, int h);
+void o2n_s2_nmouse_get_ranges(int *w, int *h);
+void o2n_s2_nmouse_movement_area(int x, int y, int w, int h);
+bool o2n_s2_nmouse_standard(uint64_t *out);
 void o2n_s2_nmouse_sources(uint32_t types);
 bool o2n_s2_nmouse_merged(uint64_t *out);
 int o2n_s2_nmouse_handles(void *out, int n, uint32_t id);
 bool o2n_s2_nmouse_types(uint32_t *out, uint64_t handle);
 bool o2n_s2_nmouse_states(int *count, void *out, int n, uint64_t handle);
 void o2n_s2_nmouse_config(const void *config);
+
+void o2n_s2_chat_initialize(void);
+void o2n_s2_chat_finalize(void);
+bool o2n_s2_chat_is_chatting(void);
+void o2n_s2_chat_screen_sharing_mode(int mode);
+bool o2n_s2_chat_room_info(void *out, size_t bytes);
+void o2n_s2_chat_full_screen(bool show_applet);
+void o2n_s2_chat_end_full_screen(void);
+void o2n_s2_chat_set_sharing_key(const void *key);
+void o2n_s2_chat_clear_sharing_key(void);
+size_t o2n_s2_chat_video_size(int width, int height, int count);
+void o2n_s2_chat_video_initialize(uint32_t *video, int width, int height, int count,
+                                  void *work, size_t size);
+void o2n_s2_chat_video_finalize(uint32_t *video);
+uint32_t o2n_s2_chat_video_image(const uint32_t *video, int index);
+bool o2n_s2_chat_image_size(uint32_t handle, int32_t *width, int32_t *height);
+bool o2n_s2_chat_request_blank(void *out, const uint32_t *video, int index,
+                               uint64_t pre_lo, uint64_t pre_hi);
+void o2n_s2_chat_start_local(void);
+void o2n_s2_chat_stop_local(void);
+uint32_t o2n_s2_chat_start_remote(const void *account);
+void o2n_s2_chat_stop_remote(const void *account);
+uint32_t o2n_s2_chat_show_start(const void *uid);
+void o2n_s2_chat_show_guide(void);
+uint32_t o2n_s2_chat_show_config(uint32_t mode);
 
 /* nn::nifm: the SDK functions the network profile hook calls. Boot finds
    them by name before the game runs; 0 when the game's SDK lacks one. */
