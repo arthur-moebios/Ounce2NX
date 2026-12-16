@@ -280,6 +280,12 @@ void o2n_probe_set_cube(uint32_t slot, const uint8_t reg[4], uint32_t every)
     __atomic_store_n(&g_cube_slot, slot, __ATOMIC_RELEASE);
 }
 
+bool o2n_probe_cube_on(bool on)
+{
+    __atomic_store_n(&g_cube.on, on ? 1u : 0u, __ATOMIC_RELAXED);
+    return __atomic_load_n(&g_cube_slot, __ATOMIC_ACQUIRE) < O2N_PROBE_SLOTS;
+}
+
 bool o2n_probe_cube_counts(O2nCubeCounts *out)
 {
     if (__atomic_load_n(&g_cube_slot, __ATOMIC_ACQUIRE) >= O2N_PROBE_SLOTS) {

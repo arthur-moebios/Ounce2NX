@@ -17750,14 +17750,20 @@ static FpFrame *fp_cur(void)
     return &g_fp.f[g_fp.frame % FP_RING];
 }
 
-/* --- the environment map's faces (game.ini cube_faces, o2n/cubefaces.h) ---
+/* --- the environment map's faces (cube_faces, gpu_probe_every, o2n/cubefaces.h) ---
    The game's thread decides which frames draw one. Here the frames that did
    are told by their targets (one square colour target of six layers, a cube
    map, with a depth target: the copies into the filtered map have none), so
-   what a face costs is measured against the frame next to it, in every run.
-   Service thread. */
+   what a face costs is measured against the frame next to it, in every run,
+   and what gpu_probe_every saved follows from it. Service thread. */
+static bool g_cf_alternate, g_cf_on = true;
 static O2nCubeCost g_cf_cost;
 static uint64_t g_cf_faces, g_cf_frames; /* drawn since the last summary; frames with any */
+
+void o2n_nvn_set_cube_alternate(bool on)
+{
+    g_cf_alternate = on;
+}
 
 /* A render-target bind of the queue that presents. A face bound again in the
    same frame is the same one (a pass in several parts). */
@@ -17799,19 +17805,25 @@ static void cf_window_log(uint64_t n)
         cost = c > 0 ? c : 0;
     }
     uint32_t own = o2n_cube_own_rate(&d, n);
-    uint64_t spent = g_cf_faces * 1000u / n * (uint32_t)cost / 1000u;
+    uint64_t rate = g_cf_faces * 1000u / n;
+    uint64_t left = own > rate ? own - rate : 0;
+    uint64_t saved = left * (uint32_t)cost / 1000u, spent = rate * (uint32_t)cost / 1000u;
     O2N_INFO("frame pacing: environment map: %lu faces drawn in %lu of %lu frames; a face takes "
              "%d.%02d ms of GPU time (%u neighbouring frames compared%s), so %lu.%02lu ms a "
              "frame",
              (unsigned long)g_cf_faces, (unsigned long)g_cf_frames, (unsigned long)n, cost / 100,
              cost % 100, pairs, pairs < 8 ? ", too few: the figure of an earlier summary" : "",
              (unsigned long)(spent / 100), (unsigned long)(spent % 100));
-    O2N_INFO_LONG("frame pacing:   asked in %lu frames, %lu with a face to draw, %lu faces one "
-                  "by one, %lu times whole maps at once, %lu maps done, %lu new places; the "
-                  "game draws %u.%03u faces a frame (cube_faces)",
-                  (unsigned long)d.updates, (unsigned long)d.pending, (unsigned long)d.faces,
-                  (unsigned long)d.bursts, (unsigned long)d.whole, (unsigned long)d.fresh,
-                  own / 1000, own % 1000);
+    O2N_INFO_LONG("frame pacing:   asked in %lu frames, %lu with a face to draw: %lu drew none, "
+                  "%lu faces let through one by one, %lu times whole maps at once, %lu maps "
+                  "done, %lu new places; the game alone would draw %u.%03u faces a frame, so "
+                  "about %lu.%02lu ms a frame saved "
+                  "(gpu_probe_every%s, now %s)",
+                  (unsigned long)d.updates, (unsigned long)d.pending, (unsigned long)d.skipped,
+                  (unsigned long)d.faces, (unsigned long)d.bursts, (unsigned long)d.whole,
+                  (unsigned long)d.fresh, own / 1000, own % 1000, (unsigned long)(saved / 100),
+                  (unsigned long)(saved % 100), g_cf_alternate ? " alternate" : "",
+                  g_cf_on ? "on" : "off");
     g_cf_faces = g_cf_frames = 0;
 }
 
@@ -20121,6 +20133,10 @@ static void fp_window_log(void)
         for (uint32_t i = 0; i < NVN_MAX_QUEUES; i++) {
             bc_clear(i);
         }
+    }
+    if (g_cf_alternate && ALT_FLIP()) {
+        g_cf_on = !g_cf_on;
+        o2n_probe_cube_on(g_cf_on);
     }
     if (g_target_barrier_mode == O2N_TARGET_BARRIER_ALTERNATE && ALT_FLIP()) {
         g_target_barrier = !g_target_barrier;

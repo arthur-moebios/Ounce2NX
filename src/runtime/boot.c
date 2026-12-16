@@ -1554,8 +1554,9 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
     if (gi->cube_faces_bad_line) {
         FAIL("%s line %u: cube_faces must be '<module>+0x<offset> 0x<word there> w<a> w<b> w<c> "
              "x<d> [note]' with four different registers, w0 to w15 first and 0 to 28 for the "
-             "others (one line)",
-             O2N_GAME_INFO_NAME, gi->cube_faces_bad_line);
+             "others (one line), gpu_probe_every a number from 1 to %u, above 1 with a "
+             "cube_faces line and, if wanted, 'alternate'",
+             O2N_GAME_INFO_NAME, gi->cube_faces_bad_line, O2N_CUBE_EVERY_MAX);
     }
     /* The probe veneers: the probes, then the present gate, the scene GPU
        time hook, the environment map's and the frame steps hook. */
@@ -2276,10 +2277,20 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
     o2n_probe_set_gate(g_gate_slot, gi->present_gate_reg);
     o2n_probe_set_load(g_load_slot, gi->scene_gpu_time_reg);
     if (gi->has_cube_faces) {
-        o2n_probe_set_cube(g_cube_slot, gi->cube_faces_reg, 1);
-        O2N_INFO("%s: the environment map's faces are counted and drawn as the game does; the "
-                 "frame pacing summaries say what a face costs (cube_faces)",
-                 O2N_GAME_INFO_NAME);
+        uint32_t every = gi->cube_every > 1 ? gi->cube_every : 1u;
+        o2n_probe_set_cube(g_cube_slot, gi->cube_faces_reg, every);
+        o2n_nvn_set_cube_alternate(gi->cube_alternate);
+        if (every > 1) {
+            O2N_INFO("%s: the environment map's faces are drawn in 1 frame of %u%s; whole maps "
+                     "at once and the first two of a place as the game does (gpu_probe_every)",
+                     O2N_GAME_INFO_NAME, every,
+                     gi->cube_alternate ? ", in turns with every frame (alternate)" : "");
+        } else {
+            O2N_INFO("%s: the environment map's faces are counted and drawn as the game does; "
+                     "the frame pacing summaries say what a face costs (cube_faces, "
+                     "gpu_probe_every 1)",
+                     O2N_GAME_INFO_NAME);
+        }
     }
     o2n_probe_set_steps(g_steps_slot, gi->frame_steps_reg);
     if (gi->has_scene_gpu_time) {

@@ -129,9 +129,27 @@ The four registers must differ.
 cube_faces = <module>+0x<offset> 0x<word there> w<a> w<b> w<c> x<d> [note]
 ```
 
-The game's answer is left as it is. The frame pacing summaries then say how
-many faces the game draws a frame and what a face costs in GPU time, measured
-against the frame next to it. Without the line nothing is hooked.
+The frame pacing summaries then say how many faces the game draws a frame
+and what a face costs in GPU time, measured against the frame next to it.
+Without the line nothing is hooked.
+
+With `gpu_probe_every = <n>` (1 to 60; 1, the default, leaves the game's
+answer as it is) the runtime sets `w<a>` to 0 in all but every n-th frame.
+The game then makes no camera and no draws for the map that frame and goes
+on with the same face later, so reflections and ambient light follow the
+camera later: a map of six faces takes about n times as long. A whole map at
+once (a scene change, a warp) and the first two maps of a new place stay as
+the game does them. The place must be one where 0 means "nothing this time"
+to the game's code. On battery, where the GPU is the bottleneck, this trades
+a slower environment map for shorter frames.
+
+```
+gpu_probe_every = 4
+gpu_probe_every = 4 alternate
+```
+
+`alternate` turns it off and on with the frame pacing summaries, so one run
+compares both. The summaries say what a face costs and what was saved.
 
 ## Options
 

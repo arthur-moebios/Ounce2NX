@@ -1,4 +1,5 @@
 #include "o2n/config.h"
+#include "o2n/cubefaces.h"
 #include "o2n/pgate.h"
 #include "o2n/upscale.h"
 #include "o2n/bisect.h"
@@ -770,6 +771,24 @@ static bool cube_faces_parse(const char *val, O2nGameInfo *gi)
     return true;
 }
 
+/* gpu_probe_every = <n> [alternate] (o2n/config.h). */
+static bool probe_every_parse(const char *val, O2nGameInfo *gi)
+{
+    char *end;
+    if (val[0] < '0' || val[0] > '9') {
+        return false;
+    }
+    unsigned long n = strtoul(val, &end, 10);
+    const char *q = end + strspn(end, " \t");
+    bool alt = strcmp(q, "alternate") == 0;
+    if (n < 1 || n > O2N_CUBE_EVERY_MAX || (*q && (!alt || q == end || n == 1))) {
+        return false;
+    }
+    gi->cube_every = (uint32_t)n;
+    gi->cube_alternate = alt;
+    return true;
+}
+
 /* The line of a hook with a register and a most: the entry form, the
    register (one of kinds) and max<k> (1 to O2N_PGATE_KMAX; 0 when not
    given) at the start of what would be the note. */
@@ -975,7 +994,7 @@ bool o2n_game_info_load(O2nGameInfo *gi, const char *path)
         return false;
     }
     char line[640];
-    uint32_t lineno = 0, keep_line = 0;
+    uint32_t lineno = 0, keep_line = 0, every_line = 0;
     while (fgets(line, sizeof(line), f)) {
         lineno++;
         char *s = trim(line);
@@ -1219,6 +1238,11 @@ bool o2n_game_info_load(O2nGameInfo *gi, const char *path)
             if (!gi->has_cube_faces && cube_faces_parse(val, gi)) {
                 gi->has_cube_faces = true;
             } else if (!gi->cube_faces_bad_line) {
+                gi->cube_faces_bad_line = lineno;
+            }
+        } else if (strcmp(key, "gpu_probe_every") == 0) {
+            every_line = lineno;
+            if (!probe_every_parse(val, gi) && !gi->cube_faces_bad_line) {
                 gi->cube_faces_bad_line = lineno;
             }
         } else if (strcmp(key, "scene_gpu_time") == 0) {
@@ -1684,6 +1708,9 @@ bool o2n_game_info_load(O2nGameInfo *gi, const char *path)
     fclose(f);
     if (gi->present_gate_keep_n && !gi->has_present_gate && !gi->present_gate_keep_bad_line) {
         gi->present_gate_keep_bad_line = keep_line; /* keys for a gate that is not there */
+    }
+    if (gi->cube_every > 1 && !gi->has_cube_faces && !gi->cube_faces_bad_line) {
+        gi->cube_faces_bad_line = every_line; /* no hook to do it with */
     }
     return gi->title_id != 0;
 }
