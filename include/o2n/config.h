@@ -900,6 +900,15 @@ typedef struct {
     bool scene_fxaa;
     uint32_t scene_fxaa_opt;
     uint32_t scene_fxaa_bad_line;
+    /* gpu_event_wake = off | on (off): when the presenting thread sleeps
+       for 0.1 to 2 ms right after it read an NVN event's value
+       (nvnEventGetValue), the sleep runs in 100 us steps and ends once the
+       event's word changes (gate.c event_sleep). For games that poll the
+       GPU's progress with short sleeps after a present: the next frame's
+       work then starts when the GPU is done, not up to a sleep later. An
+       invalid line sets event_wake_bad_line; the boot refuses. */
+    uint32_t event_wake;
+    uint32_t event_wake_bad_line;
 } O2nGameInfo;
 
 /* False if the file is missing or has no valid title_id. */
