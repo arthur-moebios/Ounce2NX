@@ -1746,6 +1746,10 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
              "3600",
              O2N_GAME_INFO_NAME, gi->stall_samples_bad_line);
     }
+    if (gi->game_mode_bad_line) {
+        FAIL("%s line %u: game_mode must be console or handheld", O2N_GAME_INFO_NAME,
+             gi->game_mode_bad_line);
+    }
     if (gi->stall_dump_bad_line) {
         FAIL("%s line %u: stall_dump must be '<module>+0x<offset> x<19..28><steps>:0x<size>' "
              "(include/o2n/peek.h), at most %u lines",
@@ -2804,6 +2808,12 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
                  o2n_up_label(g_o2n_gfx.scene_upscale));
     } else if (gi->scene_upscale && !gi->upscale_group[0]) {
         O2N_ERR("game.ini: scene_upscale without an upscale group: it does nothing");
+    }
+    o2n_ipc_set_game_handheld(gi->game_handheld != 0);
+    if (gi->game_handheld) {
+        O2N_INFO("%s: the game is told the console is handheld, also when docked (game_mode "
+                 "handheld)",
+                 O2N_GAME_INFO_NAME);
     }
     g_o2n_gfx.scene_fxaa = o2n_scene_fxaa(gi, cfg);
     if (g_o2n_gfx.scene_fxaa) {

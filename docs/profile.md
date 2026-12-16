@@ -147,6 +147,23 @@ scene_fxaa = @aa:fxaa on
 If the game also has an anti-aliasing pass of its own, patch it off in the
 same choice, so the two don't both run.
 
+## Handheld settings when docked
+
+A game picks its settings from the console mode it is told: docked usually
+means a larger picture and heavier effects, made for a Switch 2 on its dock.
+On a Switch 1 the docked GPU is only about 1.7 times the handheld one, so a
+game can run better docked with its handheld settings. This line has the
+runtime tell the game the console is handheld (and in normal performance
+mode) also when it is docked:
+
+```
+game_mode = handheld
+```
+
+The runtime's own picture, the TV output and the clocks still follow the
+console. Without the line, or with `game_mode = console`, the game is told
+the real mode, as before.
+
 ## Several updates
 
 A profile can cover more than one update of a game. Each update gets a

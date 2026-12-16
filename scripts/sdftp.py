@@ -853,6 +853,18 @@ def read_max_aniso(path, opts):
     return ([plain] if plain else []) + ["@%s %s" % kv for kv in by_opt.items()]
 
 
+def read_game_mode(path):
+    """The profile's 'game_mode = console|handheld' value, or None."""
+    lines = read_key_lines(path, "game_mode")
+    if not lines:
+        return None
+    at, v = lines[-1]
+    v = v.strip()
+    if v not in ("console", "handheld"):
+        die("%s: game_mode must be console or handheld" % at)
+    return v
+
+
 def read_scene_fxaa(path, opts):
     """The profile's one 'scene_fxaa = [@<option>] on' line for game.ini (an
     option must be declared above), or None."""
@@ -1660,6 +1672,11 @@ def ini_text(profile):
                  "# their option is on (docs/profile.md).\n")
         info += "".join("gpu_max_anisotropy = %s\n" % v for v in aniso)
         print("game.ini: gpu_max_anisotropy = %s" % ", ".join(aniso))
+    gm = read_game_mode(profile)
+    if gm:
+        info += "# The console mode the game is told (o2n/config.h).\n"
+        info += "game_mode = %s\n" % gm
+        print("game.ini: game_mode = %s" % gm)
     fxaa = read_scene_fxaa(profile, options)
     if fxaa:
         info += ("# FXAA on the DLSS stand-in's input, with an option only while it is on\n"

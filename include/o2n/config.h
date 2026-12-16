@@ -900,6 +900,13 @@ typedef struct {
     bool scene_fxaa;
     uint32_t scene_fxaa_opt;
     uint32_t scene_fxaa_bad_line;
+    /* game_mode = console | handheld (console): what am's GetOperationMode
+       and GetPerformanceMode answer the game. handheld: always handheld and
+       normal, also when docked, so the game keeps its lighter handheld
+       settings. The runtime's own picture and the clocks still follow the
+       console. An invalid line sets game_mode_bad_line; the boot refuses. */
+    uint32_t game_handheld;
+    uint32_t game_mode_bad_line;
 } O2nGameInfo;
 
 /* False if the file is missing or has no valid title_id. */
