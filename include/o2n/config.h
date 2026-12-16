@@ -765,6 +765,19 @@ typedef struct {
        copy_barrier_bad_line; the boot refuses. */
     uint32_t copy_barrier;
     uint32_t copy_barrier_bad_line;
+    /* gpu_copy_sync = off | on (off): whether each run of copies is also
+       fenced between the 3D engine and the copy engine (nvn_dk.c ce_sync).
+       The full barriers of gpu_copy_barrier order the 3D and compute work
+       only; the copy engine runs beside them in the same channel. on:
+       before the run the 3D engine releases a semaphore once its earlier
+       work is done and the channel waits for it before the copies; after
+       the run the copy engine releases one after its copies and the
+       channel waits for that before the next work. The fences sit inside
+       gpu_copy_barrier's barriers, so on turns those on as well. off, the
+       default, sends no fence. An invalid line sets copy_sync_bad_line;
+       the boot refuses. */
+    uint32_t copy_sync;
+    uint32_t copy_sync_bad_line;
     /* gpu_l2_wait = off | barriers | lists: bit 1 SetReference before each
        L2 cache flush inside a list, as the Switch 1 driver sends it at a
        game barrier (deko3d sends the flush alone); bit 2 also at the end of

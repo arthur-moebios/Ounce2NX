@@ -6118,6 +6118,17 @@ void o2n_nvn_set_copy_barrier(bool on)
     g_copy_barrier = on;
 }
 
+/* gpu_copy_sync (o2n/config.h, ce_sync): whether those runs are also fenced
+   between the 3D engine and the copy engine, and how many fences were
+   sent. */
+static bool g_copy_sync;
+static uint64_t g_ce_syncs;
+
+void o2n_nvn_set_copy_sync(bool on)
+{
+    g_copy_sync = on;
+}
+
 /* gpu_l2_wait (o2n_nvn_set_l2_wait): bit 1 L2 flushes inside a list (game
    barriers, the runtime's own), bit 2 list ends and lone fences. The
    Switch 1 driver sends SetReference before its L2 cache flush (and none at
@@ -6691,6 +6702,11 @@ static uint32_t queue_fini(uint32_t slot)
     if (q->cb) {
         dkCmdBufDestroy(q->cb);
     }
+    if (q->ce_sync_mem) {
+        dkMemBlockDestroy(q->ce_sync_mem);
+        q->ce_sync_mem = NULL;
+        q->ce_sync_seq = 0;
+    }
     if (r->ring) {
         dkMemBlockDestroy(r->ring);
     }
@@ -7181,6 +7197,57 @@ static void tc_flush(DkCmdBuf cb, const NvnReplayState *rs)
     }
 }
 
+/* o2n-deko3d.patch's fence between the 3D engine and the copy engine. */
+void o2n_dkCmdBufEngineSync(DkCmdBuf obj, DkGpuAddr sem, uint32_t payload, bool to_copy);
+
+/* gpu_copy_sync: at the start (to_copy) or the end of a run of copies on
+   queue q. The full barriers of ce_order wait for the 3D and compute work
+   only; the copy engine runs beside them in the same GPU channel, so a copy
+   can still start before the draws before it are done, or finish after the
+   draws after it have read its target. In Zelda: Ocarina of Time the colour
+   pass tests depth equal against a copy of the depth prepass, and a copy
+   that landed late left a range of the target with the last frame's depth:
+   black and mosaic screen blocks while the camera moved. So before the run
+   the 3D engine releases a semaphore once its earlier work is done and the
+   channel waits for it before the copies; after the run the copy engine
+   releases one after its copies and the channel waits for that before the
+   next command. The queue's 16 bytes of semaphores are made at its first
+   run and zeroed; each fence takes the next payload. */
+static void ce_sync(NvnQueueHost *q, bool to_copy)
+{
+    if (!g_copy_sync) {
+        return;
+    }
+    if (!q->ce_sync_mem) {
+        DkMemBlockMaker mm;
+        dkMemBlockMakerDefaults(&mm, g_nvn.dev, 0x1000);
+        q->ce_sync_mem = memblock_create(&mm);
+        if (!q->ce_sync_mem) {
+            ONCE("NVN: the copy engine fences' memory failed: runs of copies keep the "
+                 "barriers only");
+            return;
+        }
+        memset(dkMemBlockGetCpuAddr(q->ce_sync_mem), 0, 16);
+        q->ce_sync_seq = 0;
+    }
+    if (++q->ce_sync_seq == 0) {
+        /* After 2^32 fences the words would have to go back to 0, and the
+           waits (greater or equal) would pass at once: keep the barriers
+           from here on. */
+        q->ce_sync_seq = UINT32_MAX;
+        ONCE("NVN: the copy engine fences ran out of payloads: barriers only");
+        return;
+    }
+    o2n_dkCmdBufEngineSync(q->cb, dkMemBlockGetGpuAddr(q->ce_sync_mem), q->ce_sync_seq,
+                           to_copy);
+    if (g_ce_syncs++ == 0) {
+        O2N_INFO("NVN: first copy engine fence (queue %u, %s the copies): the channel waits "
+                 "for a semaphore at 0x%lx (gpu_copy_sync on)",
+                 (uint32_t)(q - g_nvn.queues) + 1, to_copy ? "before" : "after",
+                 (unsigned long)dkMemBlockGetGpuAddr(q->ce_sync_mem));
+    }
+}
+
 /* gpu_copy_barrier: called for each record replayed on queue q, before it
    is sent. deko3d sends texture and buffer copies (and the runtime's buffer
    clears, which are copies) to the copy engine, which runs beside the 3D and
@@ -7209,12 +7276,14 @@ static void ce_order(NvnQueueHost *q, uint32_t op)
     if (ce) {
         tc_flush(q->cb, &q->rs);
         dkCmdBufBarrier(q->cb, DkBarrier_Full, 0);
+        ce_sync(q, true);
         if (g_ce_runs++ == 0) {
             O2N_INFO("NVN: first run of copies (queue %u, record %lu): copies wait for the "
                      "queue's earlier work, and its later work for them (gpu_copy_barrier on)",
                      qi + 1, (unsigned long)q->records);
         }
     } else {
+        ce_sync(q, false);
         dkCmdBufBarrier(q->cb, DkBarrier_Full, DkInvalidateFlags_Image | DkInvalidateFlags_Zcull);
     }
 }

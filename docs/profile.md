@@ -166,6 +166,19 @@ Each run then costs two waits for the GPU to go idle, so leave it out for a
 game that draws right without it. Without the line, or with
 `gpu_copy_barrier = off`, copies are sent as before.
 
+Those barriers order the draws and compute work only: the copy engine can
+still finish a copy after the draws that read it. If blocks of the picture
+still show an older frame (often while the camera moves, and right after a
+camera cut), this line also fences each run of copies between the 3D engine
+and the copy engine, and turns the barriers on with it:
+
+```
+gpu_copy_sync = on
+```
+
+It adds a wait for the GPU at both ends of every run, on top of the
+barriers. Without the line, or with `gpu_copy_sync = off`, no fence is sent.
+
 ## Several updates
 
 A profile can cover more than one update of a game. Each update gets a

@@ -1692,6 +1692,11 @@ def ini_text(profile):
         info += ("# Whether each run of copies is ordered with the 3D work around it\n"
                  "# (docs/profile.md).\ngpu_copy_barrier = %s\n" % cb)
         print("game.ini: gpu_copy_barrier = %s" % cb)
+    cps = read_choice(profile, "gpu_copy_sync", ("off", "on"))
+    if cps:
+        info += ("# Whether each run of copies is also fenced against the 3D engine\n"
+                 "# (docs/profile.md).\ngpu_copy_sync = %s\n" % cps)
+        print("game.ini: gpu_copy_sync = %s" % cps)
     for key, choices in CHOICE_KEYS:
         v = read_choice(profile, key, choices)
         if v:
