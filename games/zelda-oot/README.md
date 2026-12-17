@@ -62,6 +62,10 @@ To build the shader pack:
 - #155: the game's main is ZBIC-compressed (NSO flags 0xff).
 - #156 and #157: the translator builds the game's upscaler networks.
 - #158: the anti-aliasing (SMAA) compute shaders.
+- #165 (`shaders.prekey`): optional prekey table (`tools/shaders/o2n_shprekey.py`)
+  that keys ~13,112 BNSH shaders at boot and frees ~258 MiB of shader code.
+- #166 (`xlate-host.json`): translates raw global memory through the fork's
+  per-pool raw-address table (`o2nGlobal*`) instead of v0.1.5's raw windows.
 - #141 (`shader_dumps`): the console writes the shaders the pack lacks, for
   the fix pack below.
 
@@ -121,7 +125,8 @@ does not:
   #99). Upstream's RAM compression has not been tried with this game.
 - Raw GPU addresses. The fork translates shaders that read memory by GPU
   address (the game's GPU culling, among others) to its own table of the
-  game's pools; upstream uses its raw window. Untested with this game.
+  game's pools (`xlate-host.json`, proposed for discussion in #166); without
+  it, upstream uses its raw windows, which are untested with this game.
 - Speed: the GPU is the limit. In the fork, handheld with the console
   overclocked (CPU 1785 MHz, GPU 614 MHz, memory 1600 MHz), most of the play
   took 35 to 43 ms a frame on battery. On the charger (GPU 922 MHz), with the
@@ -146,7 +151,8 @@ does not:
    memory sooner.
 3. The shader pack: the full extraction and build with
    `o2n_shbuild.py --profile games/zelda-oot` (or the desktop app's Shader
-   pack step), which reads `shaders.ini`.
+   pack step), which reads `shaders.ini` (and `xlate-host.json` with #166).
+   With #165, build `shaders.prekey` with `o2n_shprekey.py` next to the pack.
 4. The fix pack, from the shaders the console dumps while the game runs. A
    dump of the game alone cannot make it.
 
@@ -162,6 +168,7 @@ packs you build: they hold game data.
 - `asm/`: the source of patches/80-object-detail.ini (`scripts/o2n_cave.py`)
 - [shaders.ini](shaders.ini) and `ps-maxregs.txt`: how the shader pack is
   built
+- [xlate-host.json](xlate-host.json): translator host answers (`QueryHostRawWindow`, #166)
 - [romfs.ini](romfs.ini): the RomFS steps and texture rules (`tools/romfs-prep`, #161)
 
 ## Credits
