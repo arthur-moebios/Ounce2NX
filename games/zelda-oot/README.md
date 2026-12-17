@@ -51,6 +51,8 @@ stops the write):
 | #140 | `cpu_boost_mode` |
 | #160 | `gpu_upscale_standin` (+ `_shaders`) |
 
+For the RomFS: #161 (`tools/romfs-prep`, reads `romfs.ini`) and, optionally, #162 (RomFS image).
+
 To build the shader pack:
 
 - #152 and #153: `shaders.ini` (`gfx_scratch_max`, `maxregs`); #111 and #145
@@ -112,12 +114,11 @@ in `profile.ini` say what each costs).
 These come from the fork's runs, and from what the fork has that upstream
 does not:
 
-- Memory. The fork packs cold memory with LZ4 and writes the packed bytes to
-  the SD card while the game plays, and its RomFS steps halve the game's
-  largest textures (2710 to 603 MiB of texture files). Neither is proposed
-  here. Without them, expect the game to run out of memory sooner, at a scene
-  change or while a save loads. Upstream's RAM compression has not been tried
-  with this game.
+- Memory. The fork's RomFS steps cut the game's largest textures (2710 to
+  603 MiB of texture files): they are proposed in #161, and without them the
+  game runs out of memory. The fork also packs cold memory with LZ4; that is
+  not proposed (the warp through the ocarina was fixed by the memory budget,
+  #99). Upstream's RAM compression has not been tried with this game.
 - Raw GPU addresses. The fork translates shaders that read memory by GPU
   address (the game's GPU culling, among others) to its own table of the
   game's pools; upstream uses its raw window. Untested with this game.
@@ -134,10 +135,15 @@ does not:
 
 1. The title, from `profile.ini` and your `local.ini`
    ([docs/profile.md](../../docs/profile.md)).
-2. The RomFS: 186,583 files, more than a card folder takes; `sdftp.py
-   push-romfs` packs it first (`romfs.o2n-pack`). The fork serves it from a
-   RomFS image of its own instead, so the packed way is untested with this
-   game.
+2. The RomFS (186,583 files), made smaller from your dump with #161:
+   `python3 -I tools/romfs-prep/o2n_romfs_prep.py all --profile games/zelda-oot
+   <dump>/updates/<version>/romfs <work> <work>/romfs.o2n-pack`, then copy
+   `romfs.o2n-pack` to `updates/<version>/` on the card
+   ([docs/romfs-prep.md](../../docs/romfs-prep.md)). With #162, a RomFS image
+   (`build/host/o2n_romfs_image <work>/romfs <work>/romfs.o2n-image`, plus an
+   empty `romfs` folder) saves about 30 MiB more, as the fork runs it.
+   `sdftp.py push-romfs` alone packs the unchanged files: the game runs out of
+   memory sooner.
 3. The shader pack: the full extraction and build with
    `o2n_shbuild.py --profile games/zelda-oot` (or the desktop app's Shader
    pack step), which reads `shaders.ini`.
@@ -156,6 +162,7 @@ packs you build: they hold game data.
 - `asm/`: the source of patches/80-object-detail.ini (`scripts/o2n_cave.py`)
 - [shaders.ini](shaders.ini) and `ps-maxregs.txt`: how the shader pack is
   built
+- [romfs.ini](romfs.ini): the RomFS steps and texture rules (`tools/romfs-prep`, #161)
 
 ## Credits
 
