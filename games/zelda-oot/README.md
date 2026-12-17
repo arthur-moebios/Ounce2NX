@@ -1,0 +1,166 @@
+# Zelda: Ocarina of Time (experimental)
+
+The Switch 2 game, update 131072, on a Switch 1. Experimental: the desktop
+app lists it only when asked.
+
+This profile comes from the fork
+[arthur-moebios/Ounce2NX](https://github.com/arthur-moebios/Ounce2NX), where
+the game boots, plays and saves. Most of its keys come from pull requests
+that are still open (listed below): until they are merged, `sdftp.py` and
+the runtime refuse those lines. This exact profile has not run on a console
+with upstream Ounce2NX yet.
+
+## What it needs
+
+Pull requests whose keys `profile.ini` sets (a key the runtime does not know
+stops the write):
+
+| PR | Keys |
+|---|---|
+| #78 | `game_mode` |
+| #79 | `caller_priority` |
+| #81 | `tex_bind_convert` |
+| #82 | `gpu_compute_wait` |
+| #86 | `gpu_copy_barrier`, `gpu_copy_sync` |
+| #88 | `gpu_channel_entries`, `gpu_queue_memory` |
+| #89 | `gpu_ring_spill` |
+| #92 | `gpu_render_condition = draws`, `gpu_cond_wait` |
+| #96, #97 | `cube_faces` (patches/70-environment-map.ini), `gpu_probe_every` |
+| #98 | `temporary_storage_size` |
+| #99 | `memory_game_budget_mib` |
+| #101 | `memory_hide_runtime` |
+| #102 | `gpu_pool_parts` |
+| #103 | `gpu_map_buffer_headroom_mib` |
+| #104 | `gpu_data_invalidate` |
+| #105 | `gpu_readback_cached` |
+| #106 | `gpu_clear_known` |
+| #107 | `gpu_flow_half`, `gpu_flow_half_shaders` |
+| #108 | `gpu_light_cap`, `gpu_light_cap_offset` |
+| #109 | `gpu_fog_grid` and its `gpu_fog_grid_*` lines |
+| #110 to #114 | mesh and task shaders (no key; the game draws most of its scenes with them) |
+| #145 to #149 | `gpu_mesh_indexed`, `gpu_mesh_task_args`, `gpu_mesh_cull`, `gpu_mesh_cond`, `gpu_mesh_batch` (+ `_tasks`) |
+| #150 | `gpu_skip` for mesh draws |
+| #151 | `gpu_skip_shadow` |
+| #124 | `gpu_event_equal_wait` |
+| #132 | `gpu_standin_early` |
+| #134 | `gpu_event_wake` |
+| #135 | `reclaim_section_wait` |
+| #137 | `gpu_vpool_zero_drop` |
+| #138 | `texture_own_blocks` |
+| #139 | `gpu_map_vpool_headroom_mib` |
+| #140 | `cpu_boost_mode` |
+
+To build the shader pack:
+
+- #152 and #153: `shaders.ini` (`gfx_scratch_max`, `maxregs`); #111 and #145
+  its `mesh` line. The two parsers of `shaders.ini` have to be merged when
+  both land.
+- #154: the zstd dictionaries of the game's RomFS shader archives.
+- #155: the game's main is ZBIC-compressed (NSO flags 0xff).
+- #156 and #157: the translator builds the game's upscaler networks.
+- #158: the anti-aliasing (SMAA) compute shaders.
+- #141 (`shader_dumps`): the console writes the shaders the pack lacks, for
+  the fix pack below.
+
+Runtime fixes, with no key, that the fork's runs depended on: #87, #90, #91,
+#115 to #121, #125 to #131 and #136. #122 and #123 make crash reports
+readable.
+
+## Settings
+
+Change them in the **Ounce2NX** app in the homebrew menu. The defaults
+below hold until you pick your own; the others are the settings app's.
+
+Graphics:
+
+| Setting | Choices | Default |
+|---|---|---|
+| Render resolution | see the settings app | 960x540 |
+| Lowest resolution | see the settings app | 768x432 |
+| Texture size | Full, 2048, 1024, 512, 256, 128 | 256 |
+
+Game options:
+
+| Setting | Choices | Default |
+|---|---|---|
+| Object detail | Game's choice, Lower, Lowest | Lower |
+| Foliage distance | Game's choice, Half, Quarter | Game's choice |
+| Frame rate | Game's choice, Adaptive 20/30/60 | Adaptive 20/30/60 |
+
+- FPS limit 60 plays best with Adaptive 20/30/60: with 30, the runtime can
+  sleep in light places and miss 30 fps near the limit.
+- For a steady 20 fps (gonplop's finding): FPS limit 30, render 480x270,
+  dynamic resolution on, lowest 426x240. Softer, with GPU time left for what
+  the profile leaves out.
+- Keep diagnostics off: with it on, the game stopped at boot.
+- `game_mode = handheld`: docked, the game's docked settings (fog volumes
+  five times larger) are too heavy for the Switch 1.
+
+## Left out for speed
+
+The `gpu_skip` lines in `profile.ini` leave out grass and bushes, plants and
+ivy, rain drops and some shadows; `gpu_skip_shadow = 1000` leaves out the
+1000x1000 shadow maps. Without the ivy, the Sacred Forest Meadow's walls show
+the sky through as dotted lines. The trees' leaves stay. Take a line out to
+have its draws back. The environment map draws a face every 12 frames, the
+fog fills a quarter of its cells and lights stop at four a pixel (the comments
+in `profile.ini` say what each costs).
+
+## Known issues
+
+These come from the fork's runs, and from what the fork has that upstream
+does not:
+
+- Memory. The fork packs cold memory with LZ4 and writes the packed bytes to
+  the SD card while the game plays, and its RomFS steps halve the game's
+  largest textures (2710 to 603 MiB of texture files). Neither is proposed
+  here. Without them, expect the game to run out of memory sooner, at a scene
+  change or while a save loads. Upstream's RAM compression has not been tried
+  with this game.
+- Raw GPU addresses. The fork translates shaders that read memory by GPU
+  address (the game's GPU culling, among others) to its own table of the
+  game's pools; upstream uses its raw window. Untested with this game.
+- The game's neural upscaler took 31 ms a frame on the Switch 1. The fork
+  replaces it with a small resize; that is not proposed here either.
+- Speed: the GPU is the limit. In the fork, handheld with the console
+  overclocked (CPU 1785 MHz, GPU 614 MHz, memory 1600 MHz), most of the play
+  took 35 to 43 ms a frame on battery. On the charger (GPU 922 MHz), with the
+  lines above, most places took 27 to 37 ms, the Kakariko graveyard 55 to 61
+  and Lake Hylia 66 to 69.
+- A texture flickers now and then.
+- The game builds some shaders at run time: they need the fix pack made from
+  the console's dumps (`shaders.fix.pack`).
+
+## Setting it up
+
+1. The title, from `profile.ini` and your `local.ini`
+   ([docs/profile.md](../../docs/profile.md)).
+2. The RomFS: 186,583 files, more than a card folder takes; `sdftp.py
+   push-romfs` packs it first (`romfs.o2n-pack`). The fork serves it from a
+   RomFS image of its own instead, so the packed way is untested with this
+   game.
+3. The shader pack: the full extraction and build with
+   `o2n_shbuild.py --profile games/zelda-oot` (or the desktop app's Shader
+   pack step), which reads `shaders.ini`.
+4. The fix pack, from the shaders the console dumps while the game runs. A
+   dump of the game alone cannot make it.
+
+Dump, icon and pack paths belong in the ignored `local.ini`. Don't share the
+packs you build: they hold game data.
+
+## Files
+
+- [profile.ini](profile.ini): title, update and settings defaults, each key
+  with its reason and the pull request that adds it
+- `patches/`: patches for this update only, and the settings' rows, each with
+  a comment
+- `asm/`: the source of patches/80-object-detail.ini (`scripts/o2n_cave.py`)
+- [shaders.ini](shaders.ini) and `ps-maxregs.txt`: how the shader pack is
+  built
+
+## Credits
+
+Ported from arthur-moebios/Ounce2NX. The Object detail sites, the output size
+and the foliage distances follow Hookshot's notes and hotoni's Graphics-Menu;
+WhiteCoreWebUI found the textures the game writes after their init and wrote
+the runtime's own-use measure; gonplop found the steady 20 fps settings.
