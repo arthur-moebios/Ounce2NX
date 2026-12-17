@@ -113,6 +113,26 @@ this takes depend on the game. Keep the outputs outside the checkout.
    python3 -I scripts/sdftp.py push-pack games/<folder>
    ```
 
+5. Optional, for games that load large BNSH shader files (`*.bfsha`,
+   `*.bnsh`): a table of every shader in them, so their code memory is
+   given back as soon as the game makes its shader memory pool, not one
+   shader at a time as it sets them:
+
+   ```bash
+   external/shader-venv/bin/python3 -I tools/shaders/o2n_shprekey.py \
+       <dump>/updates/<version>/romfs <pack dir>/shaders.prekey
+   ```
+
+   It reads RomFS's `Shader` folder (with its Zstandard dictionaries, as
+   the extractor does). `push-pack` copies `shaders.prekey` when it is next
+   to the pack. The game's own shader code is never run (the pack's
+   translations are), so this only frees memory. Without it, the runtime
+   still keys a file's other shaders when it finds the file's header in
+   memory at the first shader set; the table also covers files where it
+   does not, and does it before the game sets any. One game, Zelda: Ocarina
+   of Time, gets about 258 MiB of its 286 MiB of shader code back at boot
+   this way. Make it again after a game update.
+
 A shader pack holds code made from your dump. Do not share it.
 
 ## Movies
@@ -142,7 +162,7 @@ the console's USB file transfer app (needs `gio` and gvfs-mtp), or
 | `push-game <profile>` | the game's code, `game.ini`, shader pack, movie pack and title |
 | `push-romfs <profile>` | the game's data (only what differs) |
 | `push-nsp <profile>` | the title only |
-| `push-pack <profile>` | the shader pack only (with its fix pack; unchanged files are skipped) |
+| `push-pack <profile>` | the shader pack only (with its fix pack and `shaders.prekey`; unchanged files are skipped) |
 | `push-movies <profile>` | the movie pack only |
 | `push-ini <profile>` | the game's `game.ini` only (after a profile change) |
 | `push-settings` | the settings app |
@@ -182,6 +202,7 @@ game's `profile.ini`; `<version>` is the dump's update number, such as
 | everything in `<dump>/updates/<version>/romfs/` | `/switch/ounce2nx/games/<folder>/updates/<version>/romfs/` |
 | `shaders.pack` and its parts `shaders.1.pack`, `shaders.2.pack`, ... | `/switch/ounce2nx/games/<folder>/` |
 | `movies.pack` (if you made one) | `/switch/ounce2nx/games/<folder>/movies.pack` |
+| `shaders.prekey` (if you made one) | `/switch/ounce2nx/games/<folder>/shaders.prekey` |
 
 A pack built by the desktop app is in `packs/<folder>/` of the output folder
 you chose, or else in the game's work folder (the Shader pack step names

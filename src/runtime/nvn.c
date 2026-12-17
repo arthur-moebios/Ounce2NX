@@ -5098,7 +5098,9 @@ static uint32_t take_prog_slot(void)
 typedef struct {
     uint64_t data, head, key;
     uint64_t cpu;  /* the code's CPU address if it may be given back, else 0 */
-    uint64_t same; /* head's hash without the variant ID (shader_key) */
+    uint64_t same; /* head's hash without the variant ID (shader_key); 0: not known */
+    /* 1; 2: keyed ahead (code_pool_prekey, o2n_nvn_shader_prekey) and not set
+       by the game yet */
     uint32_t ncode, used;
 } ShaderCacheEnt;
 static ShaderCacheEnt g_shader_cache[1u << SHADER_CACHE_BITS];
@@ -5122,8 +5124,9 @@ static uint64_t fnv1a(const uint8_t *p, size_t n)
 
 /* Looks (data, ncode, head) up; inserts key (and cpu, same) if insert and it
    is missing. True if found (*key set) or inserted. insert 2: a shader keyed
-   ahead (code_pool_prekey), an entry left as it is if there; such an entry
-   is marked until a lookup finds it, which sets *pre (pre may be NULL). */
+   ahead (code_pool_prekey, o2n_nvn_shader_prekey), an entry left as it is if
+   there; such an entry is marked until a lookup finds it, which sets *pre
+   (pre may be NULL). */
 static bool shader_cache(uint64_t data, uint32_t ncode, uint64_t head, uint64_t *key, int insert,
                          uint64_t cpu, uint64_t same, bool *pre)
 {
@@ -5175,21 +5178,39 @@ static bool shader_cache(uint64_t data, uint32_t ncode, uint64_t head, uint64_t 
    pool made again over the same memory names it by a new GPU address, and an
    archive's variants of one shader share its code, their control sections
    differing only in bytes 0x20..0x2f (an ID). Nothing wrote the code since, so
-   it is that entry's code: same compares the control without the ID. Scans the
-   table, which happens only then. */
-static bool shader_cache_by_cpu(uint64_t cpu, uint32_t ncode, uint64_t same, uint64_t *key)
+   it is that entry's code: same compares the control without the ID. An
+   entry keyed ahead from the game folder's table (o2n_nvn_shader_prekey) has
+   no same: its head is compared, the whole control. Scans the table, which
+   happens only then. */
+static bool shader_cache_by_cpu(uint64_t cpu, uint32_t ncode, uint64_t head, uint64_t same,
+                                uint64_t *key)
 {
     bool found = false;
     o2n_spin_lock(&g_shader_cache_lock);
     for (uint32_t i = 0; i < (1u << SHADER_CACHE_BITS) && !found; i++) {
         const ShaderCacheEnt *e = &g_shader_cache[i];
-        if (e->used && e->cpu == cpu && e->ncode == ncode && e->same == same) {
+        if (e->used && e->cpu == cpu && e->ncode == ncode &&
+            (e->same ? e->same == same : e->head == head)) {
             *key = e->key;
             found = true;
         }
     }
     o2n_spin_unlock(&g_shader_cache_lock);
     return found;
+}
+
+/* Service thread (nvn_dk.c prekey_pool): the key of the shader whose code is
+   ncode bytes at the GPU address data and whose control section has the head
+   hash head, from the game folder's table, before the game sets it. cpu as
+   in the table: the code's CPU address if it is given back, else 0. False
+   if the table has no room: the shader is keyed when the game sets it, so
+   its code must stay. Such a pool is code_pool_prekey's too when the game
+   sets a shader the table does not name; the shaders keyed here are left
+   as they are there. */
+bool o2n_nvn_shader_prekey(uint64_t data, uint32_t ncode, uint64_t head, uint64_t key,
+                           uint64_t cpu)
+{
+    return shader_cache(data, ncode, head, &key, 2, cpu, 0, NULL);
 }
 
 /* The first 8 bytes of SHA-256 over head (0x48 bytes) and code. */
@@ -5405,7 +5426,7 @@ static void code_pool_prekey(uint64_t cpu, const uint8_t *ctl)
                 }
                 if (o2n_nvn_code_gone(scpu, ncode)) {
                     /* A variant of a shader keyed and given back (shader_key). */
-                    if (!shader_cache_by_cpu(scpu, ncode, same, &k)) {
+                    if (!shader_cache_by_cpu(scpu, ncode, hh, same, &k)) {
                         skipped++;
                         continue;
                     }
@@ -5497,9 +5518,10 @@ static bool shader_key(const NvnShaderData *sd, uint64_t *key, uint64_t *c1, uin
     bool pre = false;
     if (shader_cache(sd->data, ncode, hh, key, 0, 0, 0, &pre)) {
         if (pre) {
-            /* Keyed ahead (code_pool_prekey), set for the first time: the
-               prefetch NC_SHADER_SEEN would have asked for (constants kept
-               already, code given back already). */
+            /* Keyed ahead (code_pool_prekey, or o2n_nvn_shader_prekey from the
+               game folder's table), set for the first time: the prefetch
+               NC_SHADER_SEEN would have asked for (constants kept already,
+               code given back already). */
             NvnCall c = {.op = NC_SHADER_SEEN, .a = {0, 0, 0, *key, 0}};
             rpc(&c);
         }
@@ -5509,7 +5531,7 @@ static bool shader_key(const NvnShaderData *sd, uint64_t *key, uint64_t *c1, uin
     if (o2n_nvn_code_gone(cpu, ncode)) {
         /* Keyed before and given back since (shader_seen), now under another
            GPU address: its entry kept the CPU address. */
-        if (shader_cache_by_cpu(cpu, ncode, same, key)) {
+        if (shader_cache_by_cpu(cpu, ncode, hh, same, key)) {
             (void)shader_cache(sd->data, ncode, hh, key, 1, cpu, same, NULL);
             return true;
         }

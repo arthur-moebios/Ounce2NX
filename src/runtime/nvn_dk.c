@@ -4933,6 +4933,182 @@ static void cut_drop(uint32_t slot, NvnPoolHost *h, uint64_t off, uint64_t lead)
     }
 }
 
+/* --- shader keys made ahead (nvn_pack.h O2N_PREKEY_NAME) ---------------------
+ *
+ * A game that loads a BNSH file makes a shader code pool over the file's
+ * code, in place: tens of thousands of shaders of which it sets a few
+ * thousand. shader_seen gives back only the chunks whose every shader was
+ * set, and nvn.c code_pool_prekey keys the rest of the file only when it
+ * finds the file's BNSH header in memory before the first shader the game
+ * sets. The optional table in the game folder (tools/shaders/o2n_shprekey.py)
+ * names every shader of such a pool from the dump instead. When the pool
+ * gets its address (the game is about to name shaders in it), each is keyed
+ * as if the game had set it: its constants kept (c1_keep), its key noted
+ * (nvn.c o2n_nvn_shader_prekey: shader_key finds it there and hashes
+ * nothing), its code given back (shader_seen). A shader whose constants or
+ * key could not be kept keeps its code, as when the game sets it. Shaders
+ * may share a code area (other control sections): it goes when all of them
+ * may. No file: nothing changes. Service thread. */
+static O2nPrekeyPool *g_prekey;
+static uint32_t g_nprekey;
+static bool g_prekey_tried;
+static char g_prekey_path[O2N_PATH_MAX];
+
+static void prekey_open(void)
+{
+    if (g_prekey_tried) {
+        return;
+    }
+    g_prekey_tried = true;
+    if (snprintf(g_prekey_path, sizeof(g_prekey_path), "%s/%s", g_game_dir, O2N_PREKEY_NAME) >=
+        (int)sizeof(g_prekey_path)) {
+        return;
+    }
+    FILE *f = open_unbuffered(g_prekey_path);
+    if (!f) {
+        return; /* the usual case: shader code goes as the game sets shaders */
+    }
+    O2nPrekeyHeader h;
+    O2nPrekeyPool *p = NULL;
+    bool ok = fread(&h, sizeof(h), 1, f) == 1 && memcmp(h.magic, O2N_PREKEY_MAGIC, 8) == 0 &&
+              h.pools && h.pools <= O2N_PREKEY_POOLS_MAX && h.entries <= O2N_PREKEY_MAX &&
+              (p = malloc((size_t)h.pools * sizeof(*p))) != NULL &&
+              fread(p, sizeof(*p), h.pools, f) == h.pools;
+    for (uint32_t i = 0; ok && i < h.pools; i++) {
+        ok = p[i].n <= h.entries && p[i].first <= h.entries - p[i].n;
+    }
+    fclose(f);
+    if (!ok) {
+        O2N_ERR("NVN: %s is not a shader key table (tools/shaders/o2n_shprekey.py); not used",
+                g_prekey_path);
+        free(p);
+        return;
+    }
+    g_prekey = p;
+    g_nprekey = h.pools;
+    O2N_INFO("NVN: %s: %u shaders of %u shader code pools are keyed when the game makes their "
+             "pool",
+             g_prekey_path, h.entries, h.pools);
+}
+
+static uint64_t prekey_print(uint64_t addr)
+{
+    const uint8_t *p = (const uint8_t *)(uintptr_t)addr;
+    uint64_t x = 0xcbf29ce484222325ull;
+    for (uint32_t i = 0; i < O2N_PREKEY_PRINT; i++) {
+        x = (x ^ p[i]) * 0x100000001b3ull;
+    }
+    return x;
+}
+
+/* The shader code pool slot got its address: keys its shaders if the table
+   has a pool of its size and prints. */
+static void prekey_pool(uint32_t slot, NvnPoolHost *h)
+{
+    prekey_open();
+    uint64_t lo = (uint64_t)(uintptr_t)h->cpu;
+    if (!g_prekey || !lo || (lo & 0xFF) || h->size < O2N_PREKEY_PRINT) {
+        return;
+    }
+    const O2nPrekeyPool *pp = NULL;
+    bool sized = false, read = false;
+    uint64_t p0 = 0;
+    for (uint32_t i = 0; i < g_nprekey && !pp; i++) {
+        const O2nPrekeyPool *q = &g_prekey[i];
+        if (q->size != h->size || q->tail > h->size - O2N_PREKEY_PRINT) {
+            continue;
+        }
+        sized = true;
+        if (!read) {
+            if (o2n_nvn_code_gone(lo, O2N_PREKEY_PRINT)) {
+                break; /* given back and not written since: not a file's code */
+            }
+            p0 = prekey_print(lo);
+            read = true;
+        }
+        if (q->print[0] == p0 && !o2n_nvn_code_gone(lo + q->tail, O2N_PREKEY_PRINT) &&
+            prekey_print(lo + q->tail) == q->print[1]) {
+            pp = q;
+        }
+    }
+    if (!pp) {
+        if (sized && h->size >= (1u << 20)) {
+            O2N_INFO("NVN: memory pool %u: %s has pools of its size (0x%lx bytes) but none with "
+                     "its code; its shaders are keyed as the game sets them",
+                     slot, O2N_PREKEY_NAME, (unsigned long)h->size);
+        }
+        return;
+    }
+    /* The table has the pool: its shaders are keyed from it, and nvn.c
+       code_pool_prekey's walk of the pool's BNSH file is not run on it as
+       well (a shader the table lacks is still keyed when the game sets it). */
+    __atomic_store_n(&h->prekeyed, 1, __ATOMIC_RELEASE);
+    if (!pp->n || (!g_nvn.dev && make_device(g_nvn.origin, g_nvn.depth) != 0)) {
+        return; /* constants are kept in GPU memory */
+    }
+    uint32_t n = pp->n;
+    O2nPrekeyEntry *e = malloc((size_t)n * sizeof(*e));
+    uint8_t *go = malloc(n);
+    FILE *f = open_unbuffered(g_prekey_path);
+    long at = (long)(sizeof(O2nPrekeyHeader) + (size_t)g_nprekey * sizeof(O2nPrekeyPool) +
+                     (size_t)pp->first * sizeof(*e));
+    bool ok = e && go && f && fseek(f, at, SEEK_SET) == 0 && fread(e, sizeof(*e), n, f) == n;
+    if (f) {
+        fclose(f);
+    }
+    if (!ok) {
+        O2N_ERR("NVN: memory pool %u: the %u shaders of its table in %s could not be read; they "
+                "are keyed as the game sets them",
+                slot, n, g_prekey_path);
+        free(e);
+        free(go);
+        return;
+    }
+    uint64_t t0 = armGetSystemTick(), before = h->dropped;
+    uint32_t keyed = 0, left = 0, areas = 0, gone = 0;
+    (void)gb_ready(); /* o2n_nvn_may_drop of the game's own memory */
+    bool may = o2n_nvn_may_drop(lo);
+    /* go[i]: 0 left to the game (its code must stay to be hashed), 1 keyed
+       and its code stays, 2 keyed and its code may go. */
+    for (uint32_t i = 0; i < n; i++) {
+        const O2nPrekeyEntry *s = &e[i];
+        uint64_t code = lo + s->off;
+        go[i] = 0;
+        if (!s->ncode || s->c1a > s->ncode || (s->off & ((1u << SEEN_UNIT_SHIFT) - 1)) ||
+            (uint64_t)s->off + s->ncode > h->size || o2n_nvn_code_gone(code, s->ncode)) {
+            left++;
+            continue;
+        }
+        bool g = may && c1_keep(s->key, code, s->ncode, s->c1a);
+        if (!o2n_nvn_shader_prekey(h->gpu + s->off, s->ncode, s->head, s->key, g ? code : 0)) {
+            left++;
+            continue;
+        }
+        keyed++;
+        go[i] = g ? 2 : 1;
+    }
+    /* After every constant is kept: the code areas, each once. */
+    for (uint32_t i = 0, j; i < n; i = j) {
+        bool all = true;
+        for (j = i; j < n && e[j].off == e[i].off && e[j].ncode == e[i].ncode; j++) {
+            all = all && go[j] == 2;
+        }
+        areas++;
+        if (all) {
+            gone++;
+            shader_seen(lo + e[i].off, e[i].ncode);
+        }
+    }
+    O2N_INFO("NVN: memory pool %u: %u of %u shaders keyed from %s (%u left for the game to "
+             "set); the code of %u of %u code areas may go, %lu of %lu KiB given back now (%lu "
+             "ms)",
+             slot, keyed, n, O2N_PREKEY_NAME, left, gone, areas,
+             (unsigned long)((h->dropped - before) >> 10), (unsigned long)(h->size >> 10),
+             (unsigned long)(armTicksToNs(armGetSystemTick() - t0) / 1000000));
+    free(e);
+    free(go);
+}
+
 static uint32_t pool_block(uint32_t slot, bool destroy)
 {
     if (!slot || slot > NVN_MAX_POOLS) {
@@ -4976,6 +5152,7 @@ static uint32_t pool_block(uint32_t slot, bool destroy)
         O2N_INFO("NVN: memory pool %u holds shader code: no GPU memory block (the code never "
                  "runs); address 0x%lx names its shaders",
                  slot, (unsigned long)h->gpu);
+        prekey_pool(slot, h);
         return 0;
     }
     if (make_device(g_nvn.origin, g_nvn.depth) != 0) {

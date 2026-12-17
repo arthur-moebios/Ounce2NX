@@ -1428,6 +1428,10 @@ bool o2n_nvn_may_drop(uint64_t addr);
 /* The shader key table: entries used, and inserts that found no room
    (nvn.c). */
 void o2n_nvn_shader_cache_stats(uint32_t *used, uint32_t *full);
+/* A shader keyed ahead from the game folder's shaders.prekey (nvn_dk.c
+   prekey_pool; service thread). False if the key table has no room. */
+bool o2n_nvn_shader_prekey(uint64_t data, uint32_t ncode, uint64_t head, uint64_t key,
+                           uint64_t cpu);
 /* An image view from a texture slot and an NVN view (NULL: whole texture). */
 bool o2n_nvn_view(uint32_t tex, const NvnView *v, DkImageView *out);
 

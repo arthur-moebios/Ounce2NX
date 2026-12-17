@@ -38,7 +38,8 @@ Commands:
                                     (build/Ounce2NX.nro) when it is built
   push-pack <profile>               upload only the shader pack, as push-game
                                     does (its parts, shaders.sbuf,
-                                    shaders.gsfold, the fix pack)
+                                    shaders.gsfold, shaders.prekey, the fix
+                                    pack)
   push-code <profile>               upload only the game's ExeFS modules, as
                                     push-game does
   push-sbuf <profile>               upload only shaders.sbuf from the folder of
@@ -48,6 +49,11 @@ Commands:
                                     the profile's shader_pack (the geometry
                                     shaders the replay folds into plain
                                     draws: tools/shaders/o2n_gsfold.py)
+  push-prekey <profile>             upload only shaders.prekey from the folder of
+                                    the profile's shader_pack (the shaders of
+                                    the game's BNSH files, keyed when their
+                                    memory pool is made: tools/shaders/
+                                    o2n_shprekey.py)
   push-fix <profile>                upload only shaders.fix.pack from the folder
                                     of the profile's shader_pack: rebuilt
                                     modules the runtime takes before the
@@ -432,6 +438,8 @@ MOVIES_MAGIC = b"O2NROVL1"  # O2N_ROVL_MAGIC
 SBUF_MAGIC = b"O2NSBUF1"  # O2N_SBUF_MAGIC
 GSFOLD_NAME = "shaders.gsfold"  # O2N_GSFOLD_NAME
 GSFOLD_MAGIC = b"O2NGSFD1"  # O2N_GSFOLD_MAGIC
+PREKEY_NAME = "shaders.prekey"  # O2N_PREKEY_NAME
+PREKEY_MAGIC = b"O2NPREK1"  # O2N_PREKEY_MAGIC
 
 
 def read_profile(path):
@@ -1814,6 +1822,21 @@ def push_gsfold(card, prof, required):
     card.put_bytes(data, "%s/games/%s/%s" % (ROOT, prof["folder"], GSFOLD_NAME))
 
 
+def push_prekey(card, prof, required):
+    """shaders.prekey next to the profile's shader pack, if it is there."""
+    src = os.path.join(os.path.dirname(os.path.expanduser(prof.get("shader_pack", ""))),
+                       PREKEY_NAME)
+    if not os.path.isfile(src):
+        if required:
+            die("no %s next to the profile's shader_pack" % src)
+        return
+    with open(src, "rb") as f:
+        head = f.read(16)
+    if head[:8] != PREKEY_MAGIC or len(head) < 16:
+        die("%s is not a shader key table (tools/shaders/o2n_shprekey.py)" % src)
+    card.put(src, "%s/games/%s/%s" % (ROOT, prof["folder"], PREKEY_NAME))
+
+
 def push_fix(card, prof, required):
     """shaders.fix.pack next to the profile's shader pack; without one, the
     console's copy is removed unless required (it would replace the pack's
@@ -1871,6 +1894,14 @@ def cmd_push_gsfold(card, args):
     push_gsfold(card, read_profile(args[0]), True)
 
 
+def cmd_push_prekey(card, args):
+    if len(args) != 1:
+        die("usage: push-prekey <profile>")
+    prof = read_profile(args[0])
+    local_path(prof, "shader_pack")
+    push_prekey(card, prof, True)
+
+
 def cmd_push_sbuf(card, args):
     if len(args) != 1:
         die("usage: push-sbuf <profile>")
@@ -1898,8 +1929,8 @@ def cmd_push_game(card, args):
 
 
 def push_pack(card, prof):
-    """The shader pack, its parts, its storage and fold tables and its fix
-    pack."""
+    """The shader pack, its parts, its storage, fold and key tables and its
+    fix pack."""
     parts = pack_parts(os.path.expanduser(prof["shader_pack"]))
     for n, part in enumerate(parts):
         with open(part, "rb") as f:
@@ -1909,6 +1940,7 @@ def push_pack(card, prof):
         card.put(part, "%s/games/%s/%s" % (ROOT, prof["folder"], name))
     push_sbuf(card, prof, False)
     push_gsfold(card, prof, False)
+    push_prekey(card, prof, False)
     push_fix(card, prof, False)
     # Higher parts left from an earlier, larger pack would still be read.
     for n in range(len(parts), PACK_PARTS):
@@ -2429,7 +2461,7 @@ def cmd_pull_logs(card, args):
 
 COMMANDS = {"ls": cmd_ls, "push-game": cmd_push_game, "push-nsp": cmd_push_nsp,
             "push-ini": cmd_push_ini, "push-sbuf": cmd_push_sbuf, "push-gsfold": cmd_push_gsfold,
-            "push-fix": cmd_push_fix,
+            "push-prekey": cmd_push_prekey, "push-fix": cmd_push_fix,
             "push-movies": cmd_push_movies, "push-pack": cmd_push_pack,
             "push-code": cmd_push_code,
             "push-settings": cmd_push_settings,
