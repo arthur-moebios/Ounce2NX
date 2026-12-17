@@ -788,6 +788,30 @@ def read_skip(path):
     return keys
 
 
+def read_upscale_standin(path):
+    """The profile's 'gpu_upscale_standin = off|bilinear|edge' value and its
+    'gpu_upscale_standin_shaders = <key> ...' keys (docs/profile.md); (None, [])
+    without."""
+    keys = []
+    for at, v in read_key_lines(path, "gpu_upscale_standin_shaders"):
+        words = v.replace(",", " ").split()
+        if not words or any(len(w) != 16 or any(c not in "0123456789abcdefABCDEF" for c in w)
+                            for w in words):
+            die("%s: gpu_upscale_standin_shaders takes 16-digit compute shader keys" % at)
+        keys += [w.lower() for w in words]
+    if len(keys) > 64:
+        die("%s: gpu_upscale_standin_shaders lists %d keys (64 at most)" % (path, len(keys)))
+    lines = read_key_lines(path, "gpu_upscale_standin")
+    if not lines:
+        return None, keys
+    at, v = lines[-1]
+    if v not in ("off", "bilinear", "edge"):
+        die("%s: gpu_upscale_standin must be off, bilinear or edge" % at)
+    if v != "off" and not keys:
+        die("%s: gpu_upscale_standin needs gpu_upscale_standin_shaders" % at)
+    return v, keys
+
+
 def read_marks(path):
     """The profile's 'gpu_marks = on|off' value (docs/profile.md), or None."""
     lines = read_key_lines(path, "gpu_marks")
@@ -1682,6 +1706,15 @@ def ini_text(profile):
         info += "".join("gpu_skip = %s\n" % " ".join(skeys[i:i + 16])
                         for i in range(0, len(skeys), 16))
         print("game.ini: gpu_skip with %d shader(s)" % len(skeys))
+    us, ukeys = read_upscale_standin(profile)
+    if us or ukeys:
+        info += ("# The game's upscaler shaders, run as the runtime's resize\n"
+                 "# (docs/profile.md).\n")
+        if us:
+            info += "gpu_upscale_standin = %s\n" % us
+        info += "".join("gpu_upscale_standin_shaders = %s\n" % " ".join(ukeys[i:i + 16])
+                        for i in range(0, len(ukeys), 16))
+        print("game.ini: gpu_upscale_standin = %s with %d shader(s)" % (us or "off", len(ukeys)))
     marks = read_marks(profile)
     if marks:
         info += "# A diagnostic: a GPU timestamp before each draw and dispatch (docs/profile.md).\n"

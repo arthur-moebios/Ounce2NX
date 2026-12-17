@@ -147,6 +147,30 @@ scene_fxaa = @aa:fxaa on
 If the game also has an anti-aliasing pass of its own, patch it off in the
 same choice, so the two don't both run.
 
+## An upscaler too slow here
+
+Some games make the picture from a smaller scene with an upscaler of their
+own that the Switch 1 GPU runs far too slowly. Zelda: Ocarina of Time's is
+a small neural network built on matrix instructions the Switch 1 lacks: one
+dispatch took a third of a frame. When the frame pacing summaries show such
+a compute shader, and it reads one texture and writes one image of the
+picture's size, these lines run the runtime's own resize between the two in
+place of its dispatches:
+
+```
+gpu_upscale_standin = edge
+gpu_upscale_standin_shaders = <key> <key> ...
+```
+
+`bilinear` is a plain bilinear resize; `edge` follows edges and sharpens
+(FSR 1's edge formulas) where the game's sampler filters and clamps, and is
+bilinear elsewhere. List every variant of the shader (a game may have one
+for each scale and preset, so check docked and handheld); the lines add up,
+64 keys at most. The picture loses the detail the upscaler would have
+added; a dispatch that does not fit (no image bound, an image not
+registered) runs as it is, and the log says why. Without the lines, or with
+`gpu_upscale_standin = off`, every dispatch runs as before.
+
 ## Several updates
 
 A profile can cover more than one update of a game. Each update gets a

@@ -1486,6 +1486,22 @@ bool o2n_game_info_load(O2nGameInfo *gi, const char *path)
             if (!o2n_bisect_add_keys(val, gi->skip, &gi->skip_n, 64) && !gi->skip_bad_line) {
                 gi->skip_bad_line = lineno;
             }
+        } else if (strcmp(key, "gpu_upscale_standin") == 0) {
+            static const char *const k_us[] = {"off", "bilinear", "edge"};
+            int i2 = lookup(val, k_us, 3);
+            if (i2 >= 0) {
+                gi->upscale_standin = (uint32_t)i2;
+                gi->upscale_standin_line = lineno;
+            } else if (!gi->upscale_standin_bad_line) {
+                gi->upscale_standin_bad_line = lineno;
+            }
+        } else if (strcmp(key, "gpu_upscale_standin_shaders") == 0) {
+            if ((!o2n_bisect_add_keys(val, gi->upscale_standin_keys, &gi->upscale_standin_n,
+                                      64) ||
+                 !*val) &&
+                !gi->upscale_standin_bad_line) {
+                gi->upscale_standin_bad_line = lineno;
+            }
         } else if (strcmp(key, "gpu_bisect_ms") == 0) {
             char *end = NULL;
             unsigned long v = strtoul(val, &end, 10);
