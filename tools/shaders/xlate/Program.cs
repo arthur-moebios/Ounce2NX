@@ -71,8 +71,10 @@ sealed class Accessor : IGpuAccessor
     public int QueryAmpereStageBank() => _job["stage_bank"] is JsonNode b ? (int)b : -1;
     // Job "ubo_table_cbuf" (o2n_shbuild.py sbuf_retry): uniform-table loads read constant buffers, not storage bindings.
     public bool QueryComputeUniformTableAsConstant() => _job["ubo_table_cbuf"] is JsonNode n && (bool)n;
-    // Raw global memory through the runtime's window binding (nvn_dk.c raw_stage): GLSL has no pointers.
-    public bool QueryHostRawWindow() => true;
+    // Raw global memory through the runtime's window binding (nvn_dk.c raw_stage): GLSL has no pointers. On by default;
+    // a --host file's false builds it through the patched uam's o2nGlobal* intrinsics on the moved address instead (the
+    // runtime's raw-address table, src/common/gmem.c; a profile's xlate-host.json sets it for its game, o2n_shbuild.py).
+    public bool QueryHostRawWindow() => H("QueryHostRawWindow", true);
     // Texture handles whose array samples read layer 0 (pitch-linear textures bound there): "layer_clamp": [8, ...].
     public bool QueryTextureClampLayer(int handle) => _job["layer_clamp"] is JsonArray a && a.Any(v => (int)v == handle);
 

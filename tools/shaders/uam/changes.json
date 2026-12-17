@@ -63,6 +63,13 @@
       "rule": [
         {"glsl": "o2n_omap"}
       ]
+    },
+    {
+      "id": "e10f8cd499d79ab2",
+      "what": "the o2nGlobal* builtins: raw global loads, stores and atomics on a 64-bit GPU address (the translator's QueryHostRawWindow false, the runtime's raw-address table), and such an atomic keeps its own address (storage buffer 0's was added to it); every other shader compiles as before",
+      "rule": [
+        {"glsl": "o2nGlobal"}
+      ]
     }
   ]
 }

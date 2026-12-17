@@ -31,7 +31,9 @@
  * Slots O2N_PACK_SBUF_POOLS, _POOL_LOG, _RAW and _RAW2 are raw global
  * memory's (an address the shader loaded from memory): the runtime's memory
  * pool table, its write log and the two windows the table moves addresses
- * into (nvn_dk.c raw_stage; shaders built before _RAW2 have one).
+ * into (nvn_dk.c raw_stage; shaders built before _RAW2 have one). A shader
+ * translated for the raw-address table instead binds _POOLS and _POOL_LOG
+ * alone (O2N_PACK_SBUF_GLOBAL_MAP and _GLOBAL_LOG below).
  *
  * A texture pair whose slot has O2N_PACK_TEX_FROM_IMAGE set takes the game's
  * image slot (slot & 7) instead: the shader queries an image's size with a
@@ -74,6 +76,14 @@
 #define O2N_PACK_SBUF_POOL_LOG 0x81u
 #define O2N_PACK_SBUF_RAW 0x82u
 #define O2N_PACK_SBUF_RAW2 0x83u
+/* The same two slots (the translator's cb_slot 255 entries at cb_offset 0
+   and 1) under the names of the raw-address table of gmem.h (nvn_dk.c
+   gmem_table): its map and its write log, in shaders translated with
+   QueryHostRawWindow false (o2nGlobal*). Which of the two ways binds them is
+   chosen per shader (nvn_dk.c load_shader: NvnShader raw_kind; a shader
+   with 0x82 or 0x83 is a window one), never both for one shader. */
+#define O2N_PACK_SBUF_GLOBAL_MAP O2N_PACK_SBUF_POOLS
+#define O2N_PACK_SBUF_GLOBAL_LOG O2N_PACK_SBUF_POOL_LOG
 #define O2N_PACK_CBUF_OWN 1u
 #define O2N_PACK_CBUF_C2 2u
 #define O2N_PACK_CBUF_GAME 3u

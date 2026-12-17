@@ -248,6 +248,7 @@ static void run_unmap(NvnPoolHost *v, struct NvnVPool *vp, uint32_t i)
         vp->n--;
         __atomic_sub_fetch(&v->vpend, 1, __ATOMIC_RELEASE);
         __atomic_sub_fetch(&g_nvn_vp_runs, 1, __ATOMIC_RELAXED);
+        o2n_nvn_gmem_changed(); /* the mapped runs' order changed */
         return;
     }
     if (g_as) {
@@ -262,6 +263,7 @@ static void run_unmap(NvnPoolHost *v, struct NvnVPool *vp, uint32_t i)
     vp->run[i] = vp->run[vp->n - 1];
     vp->n--;
     __atomic_sub_fetch(&g_nvn_vp_runs, 1, __ATOMIC_RELAXED);
+    o2n_nvn_gmem_changed();
 }
 
 /* Maps run e into range x of the pool too, as generic 16Bx2 (a depth
@@ -362,6 +364,7 @@ static uint32_t run_map(uint32_t vslot, NvnPoolHost *v, struct NvnVPool *vp, con
     dkind_note(vp, r->voff, r->voff + r->size, 0); /* generic in the depth range */
     vp->n++;
     __atomic_add_fetch(&g_nvn_vp_runs, 1, __ATOMIC_RELAXED);
+    o2n_nvn_gmem_changed();
     return 0;
 }
 
@@ -1230,4 +1233,30 @@ bool o2n_nvn_ximg_tex(DkImage *img, const DkImageLayout *l, uint32_t slot, struc
         gpu = dgpu + off;
     }
     return carrier_place(img, gpu, kind);
+}
+
+/* The raw-address table's pieces of virtual pool slot (nvn_dk.c gmem_table):
+   only its mapped runs. Pending runs and holes are left out even though the
+   pool reserves their GPU addresses: an o2nGlobal* shader then reads 0 there
+   instead of faulting the GPU. */
+bool o2n_nvn_vpool_gmem(uint32_t slot, O2nGmemList *map)
+{
+    if (!slot || slot > NVN_MAX_POOLS) {
+        return false;
+    }
+    const NvnPoolHost *host = &g_nvn.pools[slot - 1];
+    const struct NvnVPool *pool = host->vp;
+    if (!pool) {
+        return true;
+    }
+    for (uint32_t i = 0; i < pool->n; i++) {
+        const VpRun *run = &pool->run[i];
+        if (!run->pending) {
+            uint64_t start = host->gpu + run->r.voff;
+            if (!o2n_gmem_list_add(map, start, run->r.size, start)) {
+                return false;
+            }
+        }
+    }
+    return true;
 }

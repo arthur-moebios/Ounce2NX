@@ -62,7 +62,14 @@ options:
   --host FILE     a JSON object of host answers for the translator, e.g.
                   {"QueryHostFlushesGraphicsCompareDenormals": false} to
                   keep the flush in front of .FTZ compares (an A/B pack);
-                  part of the translator's stamp below
+                  part of the translator's stamp below. The profile's own
+                  answers (<profile folder>/xlate-host.json, the same kind
+                  of object: the game's, in every build of its pack) come
+                  first, and --host's replace them answer by answer; the
+                  two go to the translator as <work dir>/xlate-host.json.
+                  {"QueryHostRawWindow": false} there builds raw global
+                  memory for the runtime's raw-address table instead of
+                  its window (docs/usage.md)
 
 A work dir remembers which uam and translator built it (tools.json, by
 their files' hashes and the --host file's, and uam_ids: the source id of
@@ -501,19 +508,47 @@ class Opts:
         self.swaps = profile_swaps(self.profile) if self.profile else {}
         self.host_answers = {}
         if self.host:
-            try:
-                with open(self.host) as f:
-                    host = json.load(f)
-            except (OSError, ValueError) as e:
-                die("--host %s: %s" % (self.host, e))
-            if not isinstance(host, dict):
-                die("--host %s: not a JSON object" % self.host)
-            self.host_answers = host
+            self.host_answers = read_host(self.host, "--host")
+        game = profile_host(self.profile) if self.profile else {}
+        if game:
+            # One file for the translator (and the work dir's stamp, which
+            # hashes it): the profile's answers, --host's over them.
+            self.host_answers = dict(game, **self.host_answers)
+            self.host = os.path.join(os.path.abspath(self.work), PROFILE_HOST)
+            if read_json(self.host) != self.host_answers:
+                os.makedirs(self.work, exist_ok=True)
+                with open(self.host + ".tmp", "w") as f:
+                    json.dump(self.host_answers, f, sort_keys=True)
+                os.replace(self.host + ".tmp", self.host)
         if self.host_answers.get(HOIST_OFF, True) is False:
             self.second = False  # the first version is already built without the step
         for path, what in ((self.uam, "uam"), (self.xlate, "the translator")):
             if not os.path.exists(path):
                 die("%s not found at %s (scripts/build-shader-tools.sh builds it)" % (what, path))
+
+
+PROFILE_HOST = "xlate-host.json"  # a profile's host answers for the translator, and the merged ones in a work dir
+
+
+def read_host(path, what):
+    """The JSON object of host answers at path."""
+    try:
+        with open(path) as f:
+            host = json.load(f)
+    except (OSError, ValueError) as e:
+        die("%s %s: %s" % (what, path, e))
+    if not isinstance(host, dict):
+        die("%s %s: not a JSON object" % (what, path))
+    return host
+
+
+def profile_host(path):
+    """The profile's host answers for the translator (<profile>/xlate-host.json),
+    {} without the file: answers a game's pack always needs, such as
+    {"QueryHostRawWindow": false} for a game whose raw global memory goes
+    through the runtime's raw-address table (nvn_dk.c gmem_table)."""
+    f = os.path.join(path, PROFILE_HOST)
+    return read_host(f, "the profile's") if os.path.isfile(f) else {}
 
 
 SWAP = re.compile(r"(?:@(\S+) )?([0-9a-fA-F]{16}) ([0-9a-fA-F]{16})(?: .*)?")

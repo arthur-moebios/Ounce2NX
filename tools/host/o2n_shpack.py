@@ -155,7 +155,12 @@ SBUF_BASE = {"vs": 68, "hs": 132, "ds": 196, "gs": 260, "ps": 324, "cs": 196}  #
 # buffer r, bound as storage (include/o2n/nvn_pack.h O2N_PACK_SBUF_FROM_UBO).
 UBO_TABLE_CS = 132
 SBUF_FROM_UBO = 0x40
-SBUF_RAW = 0x80  # + cb_offset of a cb_slot 255 entry (include/o2n/nvn_pack.h O2N_PACK_SBUF_POOLS)
+# Storage slots 0x80 + cb_offset of a cb_slot 255 entry (include/o2n/nvn_pack.h): 0 the
+# memory pool table (O2N_PACK_SBUF_POOLS, also _GLOBAL_MAP), 1 its write log (_POOL_LOG,
+# also _GLOBAL_LOG), 2 and 3 the raw windows (_RAW, _RAW2).
+SBUF_RAW = 0x80
+SBUF_GLOBAL_MAP = SBUF_RAW + 0
+SBUF_GLOBAL_LOG = SBUF_RAW + 1
 SBUF_MAGIC = b"O2NSBUF1"
 
 
@@ -181,6 +186,8 @@ def storage(stage, lst):
     ok = []
     for b in lst:
         s = sbuf_slot(stage, b)
+        if s in (SBUF_GLOBAL_MAP, SBUF_GLOBAL_LOG) and not 0 <= b.get("binding", -1) < MAX_BUF:
+            raise ValueError("raw global-memory binding exceeds the Switch 1 storage-buffer limit")
         if s is not None and 0 <= b.get("binding", -1) < MAX_BUF:
             ok.append((b["binding"], s))
     return ok, len(lst) - len(ok)

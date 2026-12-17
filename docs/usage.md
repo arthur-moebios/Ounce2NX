@@ -81,6 +81,12 @@ this takes depend on the game. Keep the outputs outside the checkout.
        --pack <pack dir>/shaders.pack <extract dir> <work dir>
    ```
 
+   If a profile folder has `xlate-host.json`, `o2n_shbuild.py` passes its
+   translator host answers ahead of `--host`. Setting
+   `{"QueryHostRawWindow": false}` there translates raw global-memory accesses
+   through `o2nGlobal*` and the runtime's per-pool raw-address table instead of
+   the default 4 GiB windows.
+
    A rerun continues where it stopped. Options: `-j N` processes at once
    (default: every CPU thread but two), `--mem-gib N` memory for compiles
    (default: the free memory minus 2 GiB), `--best-of-two` builds each shader a second way

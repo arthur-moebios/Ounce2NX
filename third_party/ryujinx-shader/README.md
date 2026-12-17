@@ -175,11 +175,24 @@ Marked `Ounce2NX:` in the code.
   GLSL has no physical pointers, so these shaders failed with "Invalid
   storage kind GlobalMemory". The runtime's table moves an address to its
   offset in the window. Other shaders translate byte for byte as before.
+  Without the window (the host answers false), GLSL goes through the patched
+  uam's `o2nGlobal*` intrinsics instead (below).
 - `StructuredIr/InstructionInfo.cs`: `TextureQuerySize` allows three
   signed integer operands. A bindless `TXQ` lowered to separate pool
   indices passes the texture index and sampler index before the mip level.
   The GLSL generator consumes both indices before reading the mip level,
   which previously ran past the two entries in the operand type table.
+- `CodeGen/Glsl/Declarations.cs`, `Instructions/InstGenMemory.cs` and
+  `Instructions/InstGen.cs`: raw global loads, stores and atomics use the
+  patched uam's `o2nGlobal*` intrinsics, passing both 32-bit address words.
+  Vector loads keep all their result words through explicit out parameters.
+- `Translation/Optimizations/GlobalToStorage.cs`: the GLSL back end without
+  the window (the `o2nGlobal*` path) uses a compact memory-pool table, with
+  its row count in row 0 word 7. Hint and binary-search reads are clamped
+  to an allocated row before loading it. The runtime serializes this table
+  in `src/common/gmem.c`. The window's shaders and the SPIR-V back end keep
+  upstream's table layout and lookups. Raw loads are typed `uint`, so a word
+  read through raw memory keeps its bits (`CodeGen/Glsl/OperandManager.cs`).
 
 ## How it is used
 

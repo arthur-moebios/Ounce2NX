@@ -86,3 +86,11 @@ AppImage records it as the repository its source comes from.
 | `hacbrewpack not found` | run `scripts/build-hacbrewpack.sh` |
 | The install stays at "checking" | the console lacks signature patches |
 | "No game files for this title" | copy the game (`sdftp.py push-game`) |
+
+## Host tests
+
+`python3 -m unittest discover -s tests` covers the compact raw-address table
+(`test_gmem_map.py`), pack raw bindings (`test_gmem_bindings.py`), snapshot
+lifetime under ASan/UBSan (`test_gmem_cache.py`, needs a host C compiler), and
+the `o2nGlobal*` compiler builtins (`test_uam_global.py`, when
+`external/bin/o2n-uam` is built).

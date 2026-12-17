@@ -18,6 +18,7 @@
 #include <stdint.h>
 
 #include "o2n/gfx.h"
+#include "o2n/gmem.h"
 #include "o2n/gsfold.h"
 #include "o2n/held.h"
 #include "o2n/nvn_abi.h"
@@ -666,8 +667,17 @@ typedef struct {
     /* A pass-through geometry shader's fold recipe (o2n/gsfold.h, the
        pack's shaders.gsfold), NULL none. */
     const O2nGsFold *fold;
+    /* Raw global memory (storage slots 0x80 and up, nvn_pack.h): the two
+       designs share slots 0x80 and 0x81. NVN_RAW_KIND_WINDOW: the window
+       shaders (they bind O2N_PACK_SBUF_RAW or _RAW2: nvn_dk.c raw_stage);
+       NVN_RAW_KIND_GMEM: o2nGlobal* shaders (0x80 / 0x81 only: nvn_dk.c
+       gmem_table); 0 neither. Set at load. */
+    uint8_t raw_kind;
     NvnC2Tex c2tex[]; /* nc2tex of them, allocated with the shader */
 } NvnShader;
+
+#define NVN_RAW_KIND_WINDOW 1u
+#define NVN_RAW_KIND_GMEM 2u
 
 typedef struct {
     uint32_t used;
@@ -739,11 +749,16 @@ typedef struct {
        program bound there or a program loaded or freed (every stage). The
        other stages keep what this queue's commands last bound for them. */
     uint8_t gdirty;
-    /* Per deko3d graphics stage: its shader reads raw global memory, whose
-       binding follows the raw tables (nvn_dk.c raw_stage), found with gready;
+    /* Per deko3d graphics stage: its shader reads raw global memory through
+       the windows (NVN_RAW_KIND_WINDOW), whose binding follows the raw tables
+       (nvn_dk.c raw_stage), found with gready;
        raw_seen: the tables' build those stages were last bound with. */
     uint8_t graw;
     uint32_t raw_seen;
+    /* Per deko3d graphics stage: its shader reads the raw-address table
+       (NVN_RAW_KIND_GMEM), found with gready: bound again at each draw
+       (nvn_dk.c gmem_table reuses the table while it stays right). */
+    uint8_t ggmem;
     /* Per deko3d graphics stage: its shader reads a storage buffer the game
        bound no address for (sbuf_missing bit 0: any of them). */
     uint8_t gsbuf_miss;
@@ -1430,4 +1445,16 @@ bool o2n_nvn_may_drop(uint64_t addr);
 void o2n_nvn_shader_cache_stats(uint32_t *used, uint32_t *full);
 /* An image view from a texture slot and an NVN view (NULL: whole texture). */
 bool o2n_nvn_view(uint32_t tex, const NvnView *v, DkImageView *out);
+/* Mapped virtual-pool runs, for the raw-address table (service thread). */
+bool o2n_nvn_vpool_gmem(uint32_t slot, O2nGmemList *map);
+/* Bumped (atomic add, after the change) by every change to what the
+   raw-address table is made of: a pool's whole block made, a partial block
+   made, a pool's blocks destroyed, a virtual-pool run mapped or taken out.
+   While it stays the same, a draw reuses the table its command buffer had
+   (nvn_dk.c gmem_table). Only o2nGlobal* shaders read the table. */
+extern uint64_t g_o2n_gmem_gen;
+static inline void o2n_nvn_gmem_changed(void)
+{
+    __atomic_add_fetch(&g_o2n_gmem_gen, 1, __ATOMIC_RELEASE);
+}
 
