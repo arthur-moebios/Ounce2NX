@@ -1381,6 +1381,21 @@ def read_mesh_batch(path):
     return mode, keys
 
 
+def read_skip_shadow(path):
+    """The profile's 'gpu_skip_shadow = off|on|<size> ...' value (up to 4 sizes,
+    64 to 8192), or None."""
+    lines = read_key_lines(path, "gpu_skip_shadow")
+    if not lines:
+        return None
+    at, v = lines[-1]
+    v = " ".join(v.split())
+    sizes = v.split(" ")
+    if v not in ("off", "on") and not (1 <= len(sizes) <= 4 and
+                                       all(s.isdigit() and 64 <= int(s) <= 8192 for s in sizes)):
+        die("%s: gpu_skip_shadow must be off, on, or up to 4 sizes from 64 to 8192" % at)
+    return v
+
+
 def read_choice(path, key, choices):
     """The profile's last '<key> = <choice>' value, or None."""
     lines = read_key_lines(path, key)
@@ -2775,6 +2790,11 @@ def ini_text(profile, exefs=None):
         info += "".join("gpu_mesh_batch_tasks = %s\n" % " ".join(mbkeys[i:i + 4])
                         for i in range(0, len(mbkeys), 4))
         print("game.ini: gpu_mesh_batch = %s, %d task shader(s)" % (mb or "off", len(mbkeys)))
+    ss = read_skip_shadow(profile)
+    if ss:
+        info += ("# Draws into square depth-only targets of these sizes (shadow maps)\n"
+                 "# are left out (docs/profile.md).\ngpu_skip_shadow = %s\n" % ss)
+        print("game.ini: gpu_skip_shadow = %s" % ss)
     for key, choices in CHOICE_KEYS:
         v = read_choice(profile, key, choices)
         if v:

@@ -507,6 +507,10 @@ void o2n_nvn_set_copy_barrier(bool on);
 /* gpu_copy_sync (o2n/config.h): fence each run of copies between the 3D
    engine and the copy engine. Boot, before the game. */
 void o2n_nvn_set_copy_sync(bool on);
+/* gpu_skip_shadow: draws and mesh draws into a depth-only render target that
+   is square and, with n sizes, one of them a side, without, 512 pixels or
+   more (a shadow map) are left out; the game's clears of it still run. Boot. */
+void o2n_nvn_set_skip_shadow(const uint16_t *sizes, uint32_t n);
 /* gpu_l2_wait: bit 1 SetReference before each L2 cache flush in a list,
    as the Switch 1 driver sends it at a game barrier; bit 2 also at each
    list's end and before a lone fence, ahead of deko3d's L2 flush after

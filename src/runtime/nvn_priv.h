@@ -1001,6 +1001,9 @@ typedef struct {
     /* The bound render targets and scissor 0, put back after a texture
        clear (nvn_dk.c clear_texture). */
     uint8_t have_rt, have_sc0;
+    /* gpu_skip_shadow: the bound targets are a shadow map, whose draws and
+       mesh draws are left out (nvn_dk.c OP_RENDER_TARGETS). */
+    uint8_t shadow_rt;
     RecRenderTargets last_rt;
     /* The gen of each of last_rt's textures when they were bound (0: the
        depth target, then the colour targets): the put-back after a texture
