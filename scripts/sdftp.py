@@ -947,6 +947,18 @@ def read_render_condition(path):
     return v
 
 
+def read_clear_known(path):
+    """The profile's 'gpu_clear_known = off|on' value, or None."""
+    lines = read_key_lines(path, "gpu_clear_known")
+    if not lines:
+        return None
+    at, v = lines[-1]
+    v = v.strip()
+    if v not in ("off", "on"):
+        die("%s: gpu_clear_known must be on or off" % at)
+    return v
+
+
 def read_cond_wait(path):
     """The profile's 'gpu_cond_wait = off|on|needed|stores' value, or None."""
     lines = read_key_lines(path, "gpu_cond_wait")
@@ -2290,6 +2302,11 @@ def ini_text(profile, exefs=None):
         info += "# Whether data invalidations leave the instruction cache alone (o2n/config.h).\n"
         info += "gpu_data_invalidate = %s\n" % di
         print("game.ini: gpu_data_invalidate = %s" % di)
+    ck = read_clear_known(profile)
+    if ck:
+        info += "# Whether conditional clears known not to run are left out (docs/profile.md).\n"
+        info += "gpu_clear_known = %s\n" % ck
+        print("game.ini: gpu_clear_known = %s" % ck)
     sa = read_sync_ahead(profile)
     if sa:
         info += ("# Whether sync waits of frames that are not shown are answered before\n"
