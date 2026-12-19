@@ -207,6 +207,23 @@ class PackFormat(unittest.TestCase):
             sp.entry(dict(meta, mesh=True, mesh_words=0), b'')
 
 
+class RuntimeMatches(unittest.TestCase):
+    """The runtime's mesh draw (src/runtime/nvn_dk.c mesh_draw) binds the wrappers' buffers where they read them."""
+    def test_bindings(self):
+        src = (ROOT / 'src/runtime/nvn_dk.c').read_text()
+        got = {n: int(v) for n, v in re.findall(r'#define MESH_SB_(\w+) (\d+)u', src)}
+        self.assertEqual(got, {'PARAM': om.SB_PARAM, 'VTX': om.SB_VTX, 'IDX': om.SB_IDX, 'TPAY': om.SB_TPAY})
+        self.assertEqual(om.SB_TMAP, om.SB_TPAY + 1)  # bound with SB_TPAY in one call
+
+    def test_task_words(self):
+        # The task wrapper reserves mesh workgroups at word 12 of its parameters, which meshfix reads
+        # as a {count, first} record at +48 (first: word 13, left 0).
+        t = task_info()
+        g = om.wrap_task(body_for(om.task_memory(t)[1]), t)
+        self.assertIn('atomicAdd(o2n_tp[12], n)', g)
+        self.assertIn('meshfix_run(cb, tpar + 48, par);', (ROOT / 'src/runtime/nvn_dk.c').read_text())
+
+
 class ExtractPrograms(unittest.TestCase):
     def found(self, *taken):
         f = ox.Found('/nonexistent')

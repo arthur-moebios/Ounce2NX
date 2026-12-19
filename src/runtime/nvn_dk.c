@@ -10939,7 +10939,12 @@ static void bind_program(NvnQueueHost *q, const RecProgram *r)
  * the mesh shader's key ^ O2N_PACK_MESH_VS_XOR) and the bound pixel shader.
  * An indirect draw's {workgroups, first} record is written by the GPU: a
  * small shader of the runtime's (shaders/meshfix_csh.glsl) turns it into
- * the dispatch's and the draw's indirect arguments. The draw follows the
+ * the dispatch's and the draw's indirect arguments. A task shader runs
+ * first as a compute shader of its own (o2n_mesh.py wrap_task): each task
+ * workgroup writes its payload and reserves the mesh workgroups it
+ * launches; meshfix turns their count into the mesh dispatch's and the
+ * draw's arguments, and each mesh workgroup reads its task's payload back.
+ * The draw follows the
  * game's render condition, which the command buffer holds (ST_RENDER_COND);
  * the compute steps before it run whatever it says, as the condition is
  * the 3D engine's. A pack without mesh entries never gets here: the game's
@@ -10958,11 +10963,17 @@ static void bind_program(NvnQueueHost *q, const RecProgram *r)
 #define MESH_SB_PARAM 13u      /* tools/shaders/o2n_mesh.py SB_PARAM, SB_VTX, SB_IDX */
 #define MESH_SB_VTX 14u
 #define MESH_SB_IDX 15u
+#define MESH_SB_TPAY 11u       /* o2n_mesh.py SB_TPAY, SB_TMAP (12): a task-fed mesh shader's */
+#define MESH_TASK_MAX 256u     /* the most tasks of one batch */
 
 static DkShader g_meshfix;
 static uint8_t g_meshfix_state; /* 0 not made yet, 1 ready, 2 failed */
 static uint64_t g_mesh_draws, g_mesh_ind, g_mesh_skipped;
 static uint32_t g_mesh_logged, g_mesh_skip_logged;
+/* Mesh draws with a task shader, the tasks of their direct ones. */
+static uint64_t g_mesh_task_draws, g_mesh_tasks;
+static uint32_t g_mesh_task_logged;
+void o2nCmdBufSetRenderCondition(DkCmdBuf obj, DkGpuAddr addr, uint32_t mode);
 
 static bool meshfix_ready(void)
 {
@@ -11029,14 +11040,26 @@ static bool mesh_ring_made(NvnQueueHost *q)
 }
 
 /* The mesh workgroups one draw has room for: vper and iper bytes of
-   vertices and indices each. An indirect draw (ind) runs once, so what
-   does not fit is never drawn: it gets the whole ring, less the pieces'
-   rounding; a direct one half, and the rest of its workgroups go in later
-   batches. */
-static uint32_t mesh_cap(uint32_t vper, uint32_t iper, bool ind)
+   vertices and indices each. An indirect draw (ind) runs once, so what its
+   tasks launch past its room is never drawn: it gets the whole ring, less
+   the payloads of its tasks (t_payload bytes each, 0 without a task
+   shader), the map of 8 bytes a mesh workgroup and the pieces' rounding. A
+   direct draw gets half, and the rest of its workgroups go in later
+   batches. gpu_n: the count comes from the GPU (an indirect draw, or a
+   task shader's), which meshfix clamps to MESH_IND_GROUPS. */
+static uint32_t mesh_cap(uint32_t vper, uint32_t iper, uint32_t t_payload, bool ind, bool gpu_n)
 {
-    uint32_t cap = ind ? (MESH_RING - 0x400u) / (vper + iper) : (MESH_RING / 2u) / (vper + iper);
-    return ind && cap > MESH_IND_GROUPS ? MESH_IND_GROUPS : cap;
+    uint32_t cap;
+    if (ind) {
+        uint32_t pay = MESH_TASK_MAX * t_payload;
+        if (pay > MESH_RING / 4u) {
+            pay = MESH_RING / 4u;
+        }
+        cap = (MESH_RING - pay - 0x400u) / (vper + iper + (t_payload ? 8u : 0u));
+    } else {
+        cap = (MESH_RING / 2u) / (vper + iper);
+    }
+    return gpu_n && cap > MESH_IND_GROUPS ? MESH_IND_GROUPS : cap;
 }
 
 /* size bytes of q's mesh ring (256-byte aligned). When the ring comes
@@ -11175,10 +11198,15 @@ static void mesh_draw(NvnQueueHost *q, const RecMeshDraw *r)
         mesh_skip(q, p, "its compute form or pass-through vertex shader is not in the pack");
         return;
     }
-    if (p->mi.task_i) {
-        mesh_skip(q, p, "it has a task shader, which this runtime does not run yet");
+    /* A task shader runs first: its compute form and a sane payload (a
+       16-byte header at least, whole words). */
+    NvnShader *ts = p->mi.task_i ? p->sh[p->mi.task_i - 1] : NULL;
+    if (ts && (!ts->task || p->mi.t_payload < 16u || (p->mi.t_payload & 3u) ||
+               !p->mi.t_threads)) {
+        mesh_skip(q, p, "its task shader's compute form is not in the pack");
         return;
     }
+    const uint32_t tpw = p->mi.t_payload / 4u;
     /* The pixel shader bound at the fragment stage (the mesh program's own,
        or another program's); none: a draw with no colour output. */
     if (rs->gover[DkStage_Fragment]) {
@@ -11186,13 +11214,13 @@ static void mesh_draw(NvnQueueHost *q, const RecMeshDraw *r)
         return;
     }
     NvnShader *ps = prog_stage_shader(rs->gprog[DkStage_Fragment], DkStage_Fragment);
-    if (ms->scratch > q->scratch || vs->scratch > q->scratch) {
+    if (ms->scratch > q->scratch || vs->scratch > q->scratch || (ts && ts->scratch > q->scratch)) {
         mesh_skip(q, p, "it needs more shader scratch than the queue has");
         return;
     }
-    /* The mesh workgroups of an indirect draw come from the GPU: their
-       dispatch and draw arguments too. */
-    const bool gpu_n = r->ind != 0;
+    /* The mesh workgroups of an indirect draw, or of a task's, come from the
+       GPU: their dispatch and draw arguments too. */
+    const bool gpu_n = r->ind || ts;
     if (gpu_n && !meshfix_ready()) {
         mesh_skip(q, p, "no indirect mesh draw shader");
         return;
@@ -11203,32 +11231,125 @@ static void mesh_draw(NvnQueueHost *q, const RecMeshDraw *r)
         return;
     }
     const uint32_t vper = mv * nw * 4u, iper = pv * 4u;
-    const uint32_t cap = mesh_cap(vper, iper, gpu_n);
+    const uint32_t cap = mesh_cap(vper, iper, ts ? p->mi.t_payload : 0u, r->ind != 0, gpu_n);
     if (!cap) {
         mesh_skip(q, p, "one workgroup's outputs do not fit the ring");
         return;
     }
+    /* Tasks a batch: as many as could each launch a mesh workgroup per
+       thread into the room; a direct draw's others go in later batches. An
+       indirect draw has no later batch: it runs as many as its payloads
+       have room for (a quarter of the ring, which mesh_cap left them,
+       MESH_TASK_MAX at most), and the wrapper leaves out the mesh
+       workgroups past the room. */
+    uint32_t nt = 0;
+    if (ts) {
+        nt = r->ind ? (MESH_RING / 4u) / p->mi.t_payload : cap / p->mi.t_threads;
+        nt = nt < 1u ? 1u : nt > MESH_TASK_MAX ? MESH_TASK_MAX : nt;
+    }
     g_cs_owner = qi; /* mesh_params' ring slots are this queue's list's */
-    const uint32_t total = gpu_n ? 1u : r->count;
+    const uint32_t total = r->ind ? 1u : r->count;
     uint32_t done = 0;
     bool ok = true;
     while (ok && done < total) {
         const uint32_t n = gpu_n ? cap : (total - done < cap ? total - done : cap);
+        const uint32_t tn = !ts ? 0u : r->ind ? nt : (total - done < nt ? total - done : nt);
         /* o2n_mesh.py's parameter words: 0 the first workgroup, 1 indices
            a workgroup, 2 the room, 3 the count (meshfix writes 0, 3 and the
-           indirect arguments from the GPU's record). */
-        const uint32_t w[4] = {gpu_n ? 0u : r->first + done, pv, cap, n};
-        DkGpuAddr par = mesh_params(cb, w, 4);
+           indirect arguments from the GPU's count); 13 the words of a
+           task's payload, 14 the tasks. */
+        uint32_t w[15] = {gpu_n ? 0u : r->first + done, pv, cap, n};
+        w[13] = tpw;
+        w[14] = nt;
+        DkGpuAddr par = mesh_params(cb, w, 15);
         const uint32_t vsz = (n * vper + 0xFFu) & ~0xFFu;
+        /* The outputs and the task shader's payloads and map are one piece
+           of the ring. Taken apart, the outputs could end the ring and the
+           payloads start it again: the ring's barrier then comes before this
+           draw, and the next draw's payloads land on this draw's outputs
+           while its primitives still read them (a GPU page fault in the
+           fork, about 200 task-fed draws in). */
+        const uint32_t osz = (vsz + n * iper + 0xFFu) & ~0xFFu;
+        const uint32_t psz = ts ? (nt * tpw * 4u + 0xFFu) & ~0xFFu : 0u;
+        const uint32_t tsz = ts ? psz + cap * 8u : 0u;
         DkGpuAddr out;
-        if (!par || !mesh_take(q, vsz + n * iper, &out)) {
+        if (!par || !mesh_take(q, osz + tsz, &out)) {
             mesh_skip(q, p, "no room for its parameters or outputs");
             ok = false;
             break;
         }
         const DkBufExtents bpar = {par, MESH_PAR}, bvtx = {out, n * vper},
                            bidx = {out + vsz, n * iper};
-        if (gpu_n) {
+        const DkGpuAddr tb = out + osz;
+        const DkBufExtents bpay = {tb, nt * tpw * 4u}, bmap = {tb + psz, cap * 8u};
+        if (ts) {
+            /* The task shader's workgroups: their payloads and the mesh
+               workgroups they launch (o2n_mesh.py wrap_task). Its words: 0
+               the first task, 2 the tasks the payloads have room for, 3 the
+               count (meshfix writes 0 and 3 for an indirect draw); 12 the
+               mesh workgroups reserved so far, which meshfix reads below;
+               14 the mesh room, 15 the words of a payload. */
+            uint32_t tw[16] = {r->ind ? 0u : r->first + done, 0, nt, tn};
+            tw[14] = cap;
+            tw[15] = tpw;
+            DkGpuAddr tpar = mesh_params(cb, tw, 16);
+            if (!tpar) {
+                mesh_skip(q, p, "no room for its task's parameters");
+                ok = false;
+                break;
+            }
+            /* Task 0's payload starts zeroed. When no task launches a mesh
+               workgroup, the mesh dispatch still runs one (meshfix: a
+               dispatch of none is not known to be safe), and the mesh
+               wrapper gives it task 0's payload, which no task wrote: what
+               the ring held before. Its first word may pick a meshlet, an
+               index into a game storage buffer read with no bounds check:
+               an old 0xffffffff (an unused primitive's index from an
+               earlier draw's outputs) read 4 GiB past the buffer, a GPU
+               page fault in the fork. PushData goes through the 3D
+               engine's inline-to-memory methods, which the game's render
+               condition drops too: it is off for the push. */
+            static const uint32_t k_zero_payload[1024] = {0};
+            const uint32_t zsz = tpw < 1024u ? tpw * 4u : 4096u;
+            if (rs->cond_mode) {
+                o2nCmdBufSetRenderCondition(cb, 0, 1);
+            }
+            dkCmdBufPushData(cb, tb, k_zero_payload, zsz);
+            if (rs->cond_mode) {
+                o2nCmdBufSetRenderCondition(cb, rs->cond_addr, rs->cond_mode);
+            }
+            dkCmdBufBarrier(cb, DkBarrier_Full, DkInvalidateFlags_Shader);
+            if (r->ind) {
+                /* The game's record {tasks, first} to the task dispatch. */
+                meshfix_run(cb, r->ind, tpar);
+            }
+            const DkShader *tc = &ts->shader;
+            dkCmdBufBindShaders(cb, DkStageFlag_Compute, &tc, 1);
+            const uint32_t tgroups[3] = {tn, 1, 1};
+            c0_cs_groups(ts, tgroups);
+            rs->sbuf_missing &= (uint8_t)~2u;
+            emit_shader(cb, rs, ts, NVN_STAGE_TESS_CONTROL, false, qi);
+            if (rs->sbuf_missing & 2) {
+                mesh_skip(q, p, "a storage buffer of its task shader could not be bound");
+                ok = false;
+                break;
+            }
+            const DkBufExtents btp = {tpar, MESH_PAR};
+            dkCmdBufBindStorageBuffers(cb, DkStage_Compute, MESH_SB_PARAM, &btp, 1);
+            dkCmdBufBindStorageBuffers(cb, DkStage_Compute, MESH_SB_VTX, &bpay, 1);
+            dkCmdBufBindStorageBuffers(cb, DkStage_Compute, MESH_SB_IDX, &bmap, 1);
+            if (r->ind) {
+                dkCmdBufDispatchComputeIndirect(cb, tpar + 16);
+            } else {
+                dkCmdBufDispatchCompute(cb, tn, 1, 1);
+            }
+            /* meshfix and the mesh workgroups read what the tasks wrote. */
+            dkCmdBufBarrier(cb, DkBarrier_Full, DkInvalidateFlags_Shader | DkInvalidateFlags_L2Cache);
+            /* The mesh workgroups the tasks reserved, {count, 0}, to the
+               mesh dispatch and the draw. */
+            meshfix_run(cb, tpar + 48, par);
+            g_mesh_tasks += r->ind ? 0u : tn;
+        } else if (r->ind) {
             /* The game's record {workgroups, first} to the arguments. */
             meshfix_run(cb, r->ind, par);
         }
@@ -11248,6 +11369,10 @@ static void mesh_draw(NvnQueueHost *q, const RecMeshDraw *r)
         dkCmdBufBindStorageBuffers(cb, DkStage_Compute, MESH_SB_PARAM, &bpar, 1);
         dkCmdBufBindStorageBuffers(cb, DkStage_Compute, MESH_SB_VTX, &bvtx, 1);
         dkCmdBufBindStorageBuffers(cb, DkStage_Compute, MESH_SB_IDX, &bidx, 1);
+        if (ts) {
+            const DkBufExtents tb2[2] = {bpay, bmap};
+            dkCmdBufBindStorageBuffers(cb, DkStage_Compute, MESH_SB_TPAY, tb2, 2);
+        }
         if (gpu_n) {
             dkCmdBufDispatchComputeIndirect(cb, par + 16);
         } else {
@@ -11260,7 +11385,7 @@ static void mesh_draw(NvnQueueHost *q, const RecMeshDraw *r)
             ok = false;
             break;
         }
-        done += gpu_n ? 1u : n;
+        done += r->ind ? 1u : ts ? tn : n;
     }
     mesh_restore(q);
     if (!ok) {
@@ -11268,7 +11393,17 @@ static void mesh_draw(NvnQueueHost *q, const RecMeshDraw *r)
     }
     q->draws++;
     g_mesh_draws++;
-    g_mesh_ind += gpu_n;
+    g_mesh_ind += r->ind != 0;
+    g_mesh_task_draws += ts != NULL;
+    if (ts && g_mesh_task_logged < 8) {
+        g_mesh_task_logged++;
+        O2N_INFO("NVN: mesh draw with task shader %016lx (payload %u bytes, %u threads): mesh "
+                 "shader %016lx, %s 0x%lx, %u tasks a batch, room for %u mesh workgroups (%lu "
+                 "such draws, %lu tasks of direct ones)",
+                 (unsigned long)ts->key, p->mi.t_payload, p->mi.t_threads, (unsigned long)ms->key,
+                 r->ind ? "indirect, record at" : "tasks", (unsigned long)(r->ind ? r->ind : r->count),
+                 nt, cap, (unsigned long)g_mesh_task_draws, (unsigned long)g_mesh_tasks);
+    }
     if (g_mesh_logged < 8 || !(g_mesh_draws & (g_mesh_draws - 1))) {
         g_mesh_logged++;
         O2N_INFO("NVN: mesh draw %lu (%lu indirect, %lu skipped): mesh shader %016lx, %s 0x%lx, "
@@ -11276,8 +11411,8 @@ static void mesh_draw(NvnQueueHost *q, const RecMeshDraw *r)
                  "for %u",
                  (unsigned long)g_mesh_draws, (unsigned long)g_mesh_ind,
                  (unsigned long)g_mesh_skipped, (unsigned long)ms->key,
-                 gpu_n ? "indirect, record at" : "workgroups",
-                 (unsigned long)(gpu_n ? r->ind : r->count), mv, nw, (unsigned)p->mi.max_p,
+                 r->ind ? "indirect, record at" : ts ? "tasks" : "workgroups",
+                 (unsigned long)(r->ind ? r->ind : r->count), mv, nw, (unsigned)p->mi.max_p,
                  (unsigned)p->mi.verts, cap);
     }
 }
