@@ -234,8 +234,12 @@ void o2n_gate_lazy_setup(uint64_t base, uint64_t b, uint64_t cap, uint64_t heap,
     g_o2n_gate.lazy_cap = cap;
     g_o2n_gate.lazy_alias = alias;
     g_o2n_gate.lazy_heap = heap;
-    g_o2n_gate.lazy_used7 = raw_info(7) + HEAP_HEADROOM;
-    g_o2n_gate.lazy_used22 = raw_info(22) + HEAP_HEADROOM;
+    /* memory_used_trim_mib: the totals lose what the used memory loses in
+       lazy_info, so the free memory the game sees stays the same. */
+    const uint64_t trim = g_o2n_gate.used_trim, u7 = raw_info(7) + HEAP_HEADROOM,
+                   u22 = raw_info(22) + HEAP_HEADROOM;
+    g_o2n_gate.lazy_used7 = u7 > trim ? u7 - trim : 0;
+    g_o2n_gate.lazy_used22 = u22 > trim ? u22 - trim : 0;
     __atomic_store_n(&g_o2n_gate.lazy, true, __ATOMIC_RELEASE);
 }
 
@@ -809,6 +813,7 @@ static bool lazy_info(uint32_t id, uint64_t *r, const char **note)
                 }
             }
         }
+        v = v > g->used_trim ? v - g->used_trim : 0; /* memory_used_trim_mib */
         break;
     }
     default:
