@@ -900,6 +900,14 @@ typedef struct {
        sets queue_memory_bad_line; the boot refuses. */
     uint32_t queue_memory_times;
     uint32_t queue_memory_bad_line;
+    /* gpu_ring_spill = off | on (off): 1 on, when a queue's GPU has not
+       passed the next slice of its command ring in 250 ms, the commands go
+       on in blocks made for the purpose (at most 128 of 256 KiB a queue)
+       until it does, instead of the graphics service thread waiting for it
+       for good (nvn_dk.c ring_take). An invalid line sets
+       ring_spill_bad_line; the boot refuses. */
+    uint32_t ring_spill;
+    uint32_t ring_spill_bad_line;
     /* gpu_dry_fence = on | off (default on): 1 off, an early list goes
        sooner only on the list's progress report, not on its fence (nvn_dk.c
        ring_dry). */

@@ -923,6 +923,18 @@ def read_queue_memory(path):
     return v
 
 
+def read_ring_spill(path):
+    """The profile's 'gpu_ring_spill = off|on' value, or None."""
+    lines = read_key_lines(path, "gpu_ring_spill")
+    if not lines:
+        return None
+    at, v = lines[-1]
+    v = v.strip()
+    if v not in ("off", "on"):
+        die("%s: gpu_ring_spill must be off or on" % at)
+    return v
+
+
 def read_render_condition(path):
     """The profile's 'gpu_render_condition = on|off|alternate' value, or None."""
     lines = read_key_lines(path, "gpu_render_condition")
@@ -2092,6 +2104,12 @@ def ini_text(profile, exefs=None):
                  "# (docs/profile.md).\n")
         info += "gpu_queue_memory = %s\n" % qm
         print("game.ini: gpu_queue_memory = %s" % qm)
+    rs = read_ring_spill(profile)
+    if rs:
+        info += ("# Whether a queue whose GPU holds its command ring goes on in spill slices\n"
+                 "# (docs/profile.md).\n")
+        info += "gpu_ring_spill = %s\n" % rs
+        print("game.ini: gpu_ring_spill = %s" % rs)
     pp = read_present_pacing(profile)
     if pp:
         info += ("# Whether the presenting thread sleeps after each present so the next\n"

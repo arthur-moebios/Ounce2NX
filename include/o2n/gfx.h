@@ -452,6 +452,9 @@ void o2n_nvn_set_channel_entries(uint32_t n);
    queue as this many times the game's request; 0 the fixed sizes. Boot,
    before the game makes its queues. */
 void o2n_nvn_set_queue_memory(uint32_t times);
+/* gpu_ring_spill (o2n/config.h): a queue whose GPU holds its command ring's
+   next slice goes on in spill slices. Boot, before the game. */
+void o2n_nvn_set_ring_spill(bool on);
 /* gpu_dry_fence, gpu_replay_rare (o2n/config.h). Boot, before the game. */
 void o2n_nvn_set_dry_fence(bool on);
 void o2n_nvn_set_replay_rare(bool on);

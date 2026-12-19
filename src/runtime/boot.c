@@ -1828,6 +1828,10 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
         FAIL("%s line %u: gpu_queue_memory must be fixed, x2, x4, x8 or x16", O2N_GAME_INFO_NAME,
              gi->queue_memory_bad_line);
     }
+    if (gi->ring_spill_bad_line) {
+        FAIL("%s line %u: gpu_ring_spill must be off or on", O2N_GAME_INFO_NAME,
+             gi->ring_spill_bad_line);
+    }
     if (gi->skip_bad_line) {
         FAIL("%s line %u: gpu_skip takes 16-digit shader keys (64 in all)", O2N_GAME_INFO_NAME,
              gi->skip_bad_line);
@@ -2857,6 +2861,12 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
                  "%u times the command memory the game asks for in deko3d (at least 2 MiB or "
                  "256 KiB, at most 8 MiB)",
                  O2N_GAME_INFO_NAME, gi->queue_memory_times, gi->queue_memory_times);
+    }
+    o2n_nvn_set_ring_spill(gi->ring_spill != 0);
+    if (gi->ring_spill) {
+        O2N_INFO("%s: gpu_ring_spill on: a queue whose GPU holds its command ring's next slice "
+                 "for 250 ms goes on in spill slices",
+                 O2N_GAME_INFO_NAME);
     }
     if (gi->skip_n) {
         o2n_nvn_set_skip(gi->skip, gi->skip_n);
