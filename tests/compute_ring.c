@@ -62,6 +62,8 @@ static void dkCmdBufPushConstants(DkCmdBuf cb, DkGpuAddr a, uint32_t n, uint32_t
     (void)cb, (void)a, (void)n, (void)off, (void)size, (void)d;
 }
 static void dkCmdBufBarrier(DkCmdBuf cb, int b, uint32_t o) { (void)cb, (void)b, (void)o; }
+/* gpu_data_invalidate (#104): the ring's constant invalidations; a barrier here. */
+static void shader_inval(DkCmdBuf cb, int b, uint32_t o) { dkCmdBufBarrier(cb, b, o); }
 
 #include "ring_banks.inc"
 
