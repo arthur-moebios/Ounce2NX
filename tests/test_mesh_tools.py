@@ -76,6 +76,9 @@ class Wrappers(unittest.TestCase):
 
     def test_wrapper_bindings_stay_apart(self):
         self.assertEqual(len({om.SB_TPAY, om.SB_TMAP, om.SB_PARAM, om.SB_VTX, om.SB_IDX}), 5)
+        # A task shader's SB_TARGS is its own binding, below SB_PARAM (a mesh shader's SB_TMAP is
+        # another shader's).
+        self.assertEqual(len({om.SB_TPAY, om.SB_TARGS, om.SB_PARAM, om.SB_VTX, om.SB_IDX}), 5)
         self.assertLess(max(om.SB_PARAM, om.SB_VTX, om.SB_IDX), 16)  # the Switch 1's 16 storage buffers
 
 
@@ -241,7 +244,8 @@ class RuntimeMatches(unittest.TestCase):
     def test_bindings(self):
         src = (ROOT / 'src/runtime/nvn_dk.c').read_text()
         got = {n: int(v) for n, v in re.findall(r'#define MESH_SB_(\w+) (\d+)u', src)}
-        self.assertEqual(got, {'PARAM': om.SB_PARAM, 'VTX': om.SB_VTX, 'IDX': om.SB_IDX, 'TPAY': om.SB_TPAY})
+        self.assertEqual(got, {'PARAM': om.SB_PARAM, 'VTX': om.SB_VTX, 'IDX': om.SB_IDX, 'TPAY': om.SB_TPAY,
+                               'TARGS': om.SB_TARGS})
         self.assertEqual(om.SB_TMAP, om.SB_TPAY + 1)  # bound with SB_TPAY in one call
 
     def test_task_words(self):
@@ -251,6 +255,31 @@ class RuntimeMatches(unittest.TestCase):
         g = om.wrap_task(body_for(om.task_memory(t)[1]), t)
         self.assertIn('atomicAdd(o2n_tp[12], n)', g)
         self.assertIn('meshfix_run(cb, tpar + 48, par);', (ROOT / 'src/runtime/nvn_dk.c').read_text())
+
+
+class TaskArgs(unittest.TestCase):
+    """gpu_mesh_task_args: the task wrapper writes meshfix's words when task parameter 1 is set."""
+    def setUp(self):
+        t = task_info()
+        self.glsl = om.wrap_task(body_for(om.task_memory(t)[1]), t)
+        self.fix = (ROOT / 'src/runtime/shaders/meshfix_csh.glsl').read_text()
+
+    def test_every_workgroup_reaches_the_count(self):
+        main = self.glsl[self.glsl.rindex('void main()'):]
+        self.assertNotIn('return;', main)
+        self.assertIn('if (o2n_tp[1] != 0u && lid == 0u)', main)
+        self.assertIn('atomicAdd(o2n_tp[7], 1u) + 1u == max(o2n_tp[4], 1u)', main)
+        self.assertEqual(main.count('{'), main.count('}'))
+
+    def test_same_words_as_meshfix(self):
+        fixed = set(int(w) for w in re.findall(r'par\[(\d+)\] =', self.fix))
+        written = set(int(w) for w in re.findall(r'o2n_ta\[(\d+)\] =', self.glsl))
+        self.assertEqual(fixed - written, set())
+        self.assertEqual(written - fixed, {12})  # the vertex offset of an indexed draw, 0
+
+    def test_runtime_binds_it(self):
+        src = (ROOT / 'src/runtime/nvn_dk.c').read_text()
+        self.assertEqual(int(re.search(r'#define MESH_SB_TARGS (\d+)u', src)[1]), om.SB_TARGS)
 
 
 class ExtractPrograms(unittest.TestCase):

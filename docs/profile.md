@@ -415,6 +415,17 @@ pack has no indexed vertex shader for (a pack built without
 `indexed-vs`, or a shader with outputs of its own for each primitive) stays
 unindexed.
 
+```
+gpu_mesh_task_args = on
+```
+
+In a mesh draw with a task shader, the task shader writes the mesh step's
+dispatch and draw arguments itself, so the runtime's small fix-up shader
+and one wait for the GPU between the two steps go away. The gain is small
+(a dispatch and a wait a draw). The pack must have been built with tools
+that have it (a pack built before draws nothing in those draws with this
+on).
+
 ## Thread priorities after a graphics wait
 
 Over a long session, a game's background threads could end up with a higher

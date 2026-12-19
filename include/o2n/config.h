@@ -1379,6 +1379,16 @@ typedef struct {
        refuses. */
     uint32_t mesh_indexed;
     uint32_t mesh_indexed_bad_line;
+    /* gpu_mesh_task_args = off | on (off: the runtime's meshfix shader runs
+       between a task dispatch and its mesh dispatch). on: the task shader's
+       last workgroup writes the mesh dispatch's and draw's arguments, which
+       saves a dispatch and a wait for idle in every task-fed mesh draw. It
+       needs a pack whose task shaders were wrapped by a tools/shaders/
+       o2n_mesh.py that has it (an older one leaves the arguments: such draws
+       then draw nothing). An invalid line sets mesh_task_args_bad_line; the
+       boot refuses. */
+    uint32_t mesh_task_args;
+    uint32_t mesh_task_args_bad_line;
 } O2nGameInfo;
 
 /* False if the file is missing or has no valid title_id. */
