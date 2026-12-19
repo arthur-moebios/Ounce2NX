@@ -2240,9 +2240,8 @@ static void sh_attrs(NvnShader *s, const uint8_t *mod, const O2nDkshHeader *dh)
         return;
     }
     const uint8_t *h = mod + dh->control_size + entry;
-    /* CommonWord0 bit 16: does-global-store (gpu_cond_wait stores). */
-    s->stores = (h[2] & 1u) != 0;
-    /* CommonWord0 bit 16: does-global-store. */
+    /* CommonWord0 bit 16: does-global-store (gpu_cond_wait stores,
+       gpu_mesh_batch). */
     s->stores = (h[2] & 1u) != 0;
     /* System values (cla097sph.h): a pixel shader's inputs at bits
        184..186, another stage's outputs at 424..427 and clip distances at

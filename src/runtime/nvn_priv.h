@@ -784,7 +784,8 @@ typedef struct NvnShader {
     uint8_t sv_in, sv_out, clip_out;
     /* A graphics shader whose hardware header says it stores to memory
        (CommonWord0 bit 16, does-global-store: uam sets it for buffer and
-       image stores and atomics; nvn_dk.c sh_attrs). gpu_cond_wait stores. */
+       image stores and atomics; nvn_dk.c sh_attrs). gpu_cond_wait stores;
+       gpu_mesh_batch ends a batch at its draws. */
     uint8_t stores;
     /* A mesh shader's compute form (O2N_PACK_MESH, tools/shaders/o2n_mesh.py):
        the words of a vertex it writes, 0 for any other shader. Never bound as
@@ -803,11 +804,6 @@ typedef struct NvnShader {
        gpu_mesh_batch_tasks, looked up at its first batched draw: 0 not yet,
        1 no, 2 yes. */
     uint8_t mb_tight;
-    /* A graphics shader whose hardware header says it stores to memory
-       (does-global-store: uam sets it for buffer and image stores and
-       atomics; nvn_dk.c sh_attrs). gpu_mesh_batch ends a batch at its
-       draws. */
-    uint8_t stores;
     /* A pass-through geometry shader's fold recipe (o2n/gsfold.h, the
        pack's shaders.gsfold), NULL none. */
     const O2nGsFold *fold;
