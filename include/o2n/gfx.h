@@ -452,6 +452,14 @@ void o2n_nvn_set_mesh_cond(bool on);
 /* gpu_mesh_batch (o2n/config.h), and the n task shaders of
    gpu_mesh_batch_tasks. Boot, before the game. */
 void o2n_nvn_set_mesh_batch(bool on, const uint64_t *tasks, uint32_t n);
+/* gpu_upscale_standin (o2n/config.h): dispatches of the n listed compute
+   shaders run the runtime's resize from their texture to their image
+   (mode 1 bilinear, 2 edge-following); 0: they run as they are. xfer[i]:
+   key i's output transfer (0 none, 1 sqrt-linear, 2 srgb-linear, 3
+   sqrt-srgb). Boot, before the GPU device is made. */
+#define O2N_UPSCALE_STANDIN_MAX 64u
+void o2n_nvn_set_upscale_standin(uint32_t mode, const uint64_t *keys, const uint8_t *xfer,
+                                 uint32_t n);
 /* gpu_marks: a GPU timestamp before each draw and dispatch, so a GPU fault
    report names the last one the GPU passed (a diagnostic). Boot. */
 void o2n_nvn_set_marks(bool on);

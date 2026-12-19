@@ -126,7 +126,8 @@ Nintendo. Game names belong to their owners.
   loaded
 - [libvpx](https://chromium.googlesource.com/webm/libvpx): movie decoding
 - [AMD FidelityFX Super Resolution 1](https://github.com/GPUOpen-Effects/FidelityFX-FSR):
-  upscaling
+  upscaling, and the edge direction and length formulas of the upscaler
+  stand-in (gpu_upscale_standin)
 - [Mesa](https://gitlab.freedesktop.org/mesa/mesa)'s NAK compiler,
   Ryujinx's decoder tables and yuzu's instruction list: the encoding of
   Maxwell's image atomics
