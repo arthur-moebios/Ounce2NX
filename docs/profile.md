@@ -42,8 +42,9 @@ Your own paths, never committed. Copy `games/local.ini.template` to
 | `icon` | the home-screen icon: a 256x256 baseline JPEG, at most 128 KiB |
 | `shader_pack` | the game's shader pack |
 | `movie_pack` | the game's movie pack |
-| `handheld_clocks` | `retail` (default), `memory_1600` or `system` |
-| `movie_size`, `movie_fps` | from older desktop apps, no longer read |
+| `dlc` | a folder with the game's DLC, when they are not in `dlc/` of the dump folder |
+| `dlc_off` | the IDs of the DLC not to copy, separated by spaces |
+| `handheld_clocks`, `movie_size`, `movie_fps` | from older desktop apps, no longer read |
 
 The dump must be the update the profile is made for. Its modules are
 compared with the profile's `module_id` lines, and another update is
@@ -73,8 +74,8 @@ new title needed). A key `sdftp.py` does not know stops the write, so none
 is left out:
 
 - memory: `memory = lazy | real`, `lazy_heap_mib`, `lazy_chunk_kib`;
-- settings defaults: `render`, `dynamic_floor`, `texture_size` and the
-  like, as in `config/settings.ini.example`;
+- settings defaults: `render`, `dynamic_floor`, `texture_size`,
+  `performance_profile` and the like, as in `config/settings.ini.example`;
 - patches, options, scene sizes, shader swaps and GPU switches.
 
 The profiles in `games/` show them in use, each with a comment. Some of
@@ -147,13 +148,32 @@ scene_fxaa = @aa:fxaa on
 If the game also has an anti-aliasing pass of its own, patch it off in the
 same choice, so the two don't both run.
 
+## Thread priorities after a graphics wait
+
+Over a long session, a game's background threads could end up with a higher
+priority than the game gave them, as high as the threads that draw each
+frame. They then took CPU time from that work, and frames got slower. So
+after a thread waits for the runtime's graphics helper, the runtime now
+gives it back the priority the game gave it. While a background thread uses
+the helper, it runs just above the game's main thread, so the main thread
+never waits behind it.
+
+If a game runs worse with this, this line in its profile brings back the
+old behaviour:
+
+```
+caller_priority = current
+```
+
 ## CPU boost on loads
 
 A game may ask for a CPU boost while it loads (`SetCpuBoostMode`). The
 runtime sends it on as the Switch 1's boost mode, which runs the CPU at
 1785 MHz but drops the GPU to 76.8 MHz while it lasts. A game that asks at
-boot and keeps it then draws with a crawling GPU, and a clock tool's GPU
-setting does not help. This line sends the request as "Disabled" instead:
+boot and keeps it then draws with a crawling GPU: the boost mode takes the
+place of the clocks the game's Performance profile row picks, and a clock
+tool's GPU setting does not help either. This line sends the request as
+"Disabled" instead:
 
 ```
 cpu_boost_mode = off
