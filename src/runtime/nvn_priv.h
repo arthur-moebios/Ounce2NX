@@ -1050,6 +1050,7 @@ typedef struct {
        at its first mesh draw, and the next free byte in it. */
     DkMemBlock mesh_mem;
     uint32_t mesh_off;
+    uint32_t desc_gen; /* g_nvn_desc_gen when its cached headers were last dropped */
 } NvnQueueHost;
 
 /* Swapchain images at most: as many as the game's window has textures
@@ -1117,6 +1118,9 @@ static inline uint32_t nvn_pools_top(void)
 extern DkImageDescriptor g_nvn_dummy_tex;
 extern DkSamplerDescriptor g_nvn_dummy_samp;
 extern bool g_nvn_dummy_ok;
+/* Bumped when game threads put placeholders over registered descriptors
+   (nvn.c stale_descs); each queue's next submit drops its cached headers. */
+extern uint32_t g_nvn_desc_gen;
 #define NVN_RESERVED_DESCRIPTORS 256 /* device info 0x11 / 0x12 */
 
 static inline NvnTexHost *nvn_tex_host(uint32_t slot)
