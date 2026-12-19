@@ -351,7 +351,6 @@ static bool open_parts(FsFileSystem *sd, const char *path, const Walk *w, uint32
    of the RomFS tables the game reads and keeps itself anyway). Only used when the folder is
    there; it then goes before romfs.o2n-pack and the romfs folder. romfs_hide does not apply to
    it, and the per-file read log stays empty; movies.pack does apply (image_overlay_start). */
-#define IMAGE_SUFFIX ".o2n-image"
 static FsFile g_image_files[O2N_ROMFS_PART_MAX];
 static O2nRomfsHandle g_image_parts[O2N_ROMFS_PART_MAX];
 static uint64_t g_image_sizes[O2N_ROMFS_PART_MAX];
@@ -471,7 +470,7 @@ static int image_start(const char *dir, const char *dev)
 {
     char path[FS_MAX_PATH];
     struct stat st;
-    int pl = snprintf(path, sizeof(path), "%s%s", dir, IMAGE_SUFFIX);
+    int pl = snprintf(path, sizeof(path), "%s%s", dir, O2N_ROMFS_IMAGE_SUFFIX);
     if (pl < 0 || (size_t)pl >= sizeof(path) || stat(path, &st) != 0 || !S_ISDIR(st.st_mode)) {
         return -1;
     }
