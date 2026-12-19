@@ -426,6 +426,19 @@ and one wait for the GPU between the two steps go away. The gain is small
 that have it (a pack built before draws nothing in those draws with this
 on).
 
+```
+gpu_mesh_cull = on
+```
+
+If thin streaks or triangles fan out from the centre of the screen in a
+game that draws with mesh shaders (often bright ones, smeared further by
+the game's bloom), some mesh shader leaves vertices unwritten. The Switch 1
+puts such a vertex (an all-zero or not finite position) at the screen's
+centre. This line drops every primitive with such a vertex before it is
+drawn; the frame pacing lines count the drops for each mesh shader. Each
+mesh draw it checks costs a small dispatch and a wait, and shaders that
+drop nothing for a while are checked less often.
+
 ## Thread priorities after a graphics wait
 
 Over a long session, a game's background threads could end up with a higher

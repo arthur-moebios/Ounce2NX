@@ -2743,6 +2743,11 @@ def ini_text(profile, exefs=None):
         info += ("# Whether task shaders write their mesh draw's arguments\n"
                  "# (docs/profile.md).\ngpu_mesh_task_args = %s\n" % mt)
         print("game.ini: gpu_mesh_task_args = %s" % mt)
+    mc = read_choice(profile, "gpu_mesh_cull", ("off", "on"))
+    if mc:
+        info += ("# Whether mesh primitives with a vertex at a zero or not finite position\n"
+                 "# are dropped (docs/profile.md).\ngpu_mesh_cull = %s\n" % mc)
+        print("game.ini: gpu_mesh_cull = %s" % mc)
     for key, choices in CHOICE_KEYS:
         v = read_choice(profile, key, choices)
         if v:

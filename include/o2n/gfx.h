@@ -440,6 +440,10 @@ void o2n_nvn_set_mesh_indexed(bool on);
    and draw's arguments, and no meshfix runs between the two. Boot, before
    the first draw. */
 void o2n_nvn_set_mesh_task_args(bool on);
+/* gpu_mesh_cull (o2n/config.h): mesh draws drop their primitives with a
+   vertex at an all-zero or not finite position. Boot, before the first
+   draw. */
+void o2n_nvn_set_mesh_cull(bool on);
 /* gpu_marks: a GPU timestamp before each draw and dispatch, so a GPU fault
    report names the last one the GPU passed (a diagnostic). Boot. */
 void o2n_nvn_set_marks(bool on);
