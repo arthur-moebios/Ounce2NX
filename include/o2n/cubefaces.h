@@ -1,7 +1,7 @@
 #pragma once
 
 /*
- * The environment map's faces (game.ini cube_faces).
+ * The environment map's faces (game.ini cube_faces and gpu_probe_every).
  *
  * Some games draw the scene around the camera again into a small cube map,
  * one face a frame, for reflections and ambient light. On this GPU a
@@ -14,12 +14,13 @@
  *
  * A profile can hook the instruction that reads them (`cube_faces`). The
  * runtime then counts what the game asks for and draws, for the frame pacing
- * summaries, and answers as the game asked (every = 1). With every above 1
- * it answers "no face this frame" in all but every n-th frame: the game then
- * sets up no camera and records no draw for it, and its own count stays
- * where it was, so the map goes on with the same face later. Nothing is
- * dropped from a list the game already made, and a map is only used once it
- * is whole, as before. Left as the game does it:
+ * summaries, and answers as the game asked (every = 1). With
+ * `gpu_probe_every = <n>` above 1 it answers "no face this frame" in all
+ * but every n-th frame: the game then sets up no camera and records no draw
+ * for it, and its own count stays where it was, so the map goes on with the
+ * same face later. Nothing is dropped from a list the game already made,
+ * and a map is only used once it is whole, as before. Left as the game does
+ * it:
  *
  *  - a whole map at once (a scene change, a warp): 6 faces or more a frame;
  *  - the step after the last face (filtering), which has no scene draws;

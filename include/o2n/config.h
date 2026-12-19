@@ -1023,12 +1023,19 @@ typedef struct {
        w<a> (w0..w15) and the faces drawn so far into w<b>; w<c> is the map's
        place in the list, rising from 0, and x<d> the list's address (these
        three 0..28; o2n/cubefaces.h). The runtime counts the faces asked for
-       and drawn and what a face costs, for the frame pacing summaries; the
-       game's answer is left as it is. No line: no hook. An invalid or second
-       line sets cube_faces_bad_line; the boot refuses. */
+       and drawn and what a face costs, for the frame pacing summaries. No
+       line: no hook.
+       gpu_probe_every = <n> [alternate]: 1 to O2N_CUBE_EVERY_MAX (1, the
+       default: every frame, as the game does it). Above 1 the game draws
+       such a face only in every n-th frame; alternate turns that off and on
+       with the frame pacing summaries. It needs the cube_faces line. An
+       invalid or second cube_faces line, an invalid gpu_probe_every, or one
+       above 1 without the hook, sets cube_faces_bad_line; the boot refuses. */
     O2nPatch cube_faces;
     uint8_t cube_faces_reg[4]; /* more, done, place, list */
     bool has_cube_faces;
+    uint32_t cube_every; /* 0 (no line) and 1: as the game does it */
+    bool cube_alternate;
     uint32_t cube_faces_bad_line;
     O2nPeekCond probe_if[O2N_PROBE_MAX];
     uint32_t probe_if_count;

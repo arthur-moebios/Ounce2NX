@@ -1442,6 +1442,7 @@ CUBE_REG = r"([0-9]|1[0-9]|2[0-8])"
 CUBE_FACES_RE = re.compile(
     r"[A-Za-z0-9]{1,15}\+0x([0-9a-fA-F]{1,8}) 0x[0-9a-fA-F]{1,8} w([0-9]|1[0-5]) w" + CUBE_REG +
     " w" + CUBE_REG + " x" + CUBE_REG + r"( .*)?")
+CUBE_EVERY_MAX = 60  # O2N_CUBE_EVERY_MAX
 
 
 def read_cube_faces(path):
@@ -1456,6 +1457,25 @@ def read_cube_faces(path):
             die("%s: cube_faces must be '<module>+0x<offset> 0x<word there> w<a> w<b> w<c> x<d> "
                 "[note]' with a 4-aligned offset and four different registers, 0 to 15 for "
                 "the first and 0 to 28 for the others" % at)
+        return v
+    return None
+
+
+def read_probe_every(path, cube):
+    """The profile's 'gpu_probe_every = <n> [alternate]' value
+    (include/o2n/config.h), or None; above 1 it needs the cube_faces line
+    `cube`."""
+    lines = read_key_lines(path, "gpu_probe_every")
+    if len(lines) > 1:
+        die("%s: a second gpu_probe_every line; the runtime takes one" % lines[1][0])
+    for at, v in lines:
+        w = v.split()
+        if not w or not w[0].isdigit() or not 1 <= int(w[0]) <= CUBE_EVERY_MAX or \
+                w[1:] not in ([], ["alternate"]) or (len(w) == 2 and int(w[0]) == 1):
+            die("%s: gpu_probe_every must be 1 to %d, above 1 also with 'alternate'" %
+                (at, CUBE_EVERY_MAX))
+        if int(w[0]) > 1 and not cube:
+            die("%s: gpu_probe_every above 1 needs a cube_faces line" % at)
         return v
     return None
 
@@ -2087,6 +2107,11 @@ def ini_text(profile, exefs=None):
         info += "# Where the game picks the environment map's faces (include/o2n/cubefaces.h).\n"
         info += "cube_faces = %s\n" % cube
         print("game.ini: environment map at %s" % cube.split()[0])
+    every = read_probe_every(profile, cube)
+    if every:
+        info += "# One frame in how many draws an environment map face (include/o2n/config.h).\n"
+        info += "gpu_probe_every = %s\n" % every
+        print("game.ini: gpu_probe_every = %s" % every)
     samples = read_stall_samples(profile)
     if samples:
         info += "# When the stall report samples a presenting game (docs/profile.md).\n"
