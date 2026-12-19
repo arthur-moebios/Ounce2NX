@@ -3923,6 +3923,10 @@ uint64_t o2n_nvn_uncommitted(uint64_t addr, uint64_t size)
 /* Partial blocks made so far (the frame pacing report). */
 static uint64_t g_nvn_blocks_made;
 
+/* Raw global memory's table generation, for range_get (defined, and told
+   of blocks that come or go, at o2n_nvn_gpu_span_add). */
+static uint32_t g_raw_gen;
+
 /* texture_own_blocks (o2n/config.h): blocks of a texture's own under
    texture_size (range_get_tex), how many and their bytes (cut_log). */
 #define NVN_TEX_OWN 0x10000ull
@@ -4026,6 +4030,7 @@ static NvnRange *range_make(uint32_t slot, uint64_t off, uint64_t size, bool tex
     e->mb = mb;
     e->gpu = dkMemBlockGetGpuAddr(mb);
     e->image = image;
+    e->tex_only = tex_own;
     /* In the index before any window names it; it stays mapped (and in the
        index) until the pool goes, also once a larger block covers it. */
     o2n_nvn_gpu_span_add(slot, e->gpu, hi - lo, lo);
@@ -4073,9 +4078,18 @@ static NvnRange *range_make(uint32_t slot, uint64_t off, uint64_t size, bool tex
     return e;
 }
 
+/* For anything but a texture: a buffer, an address the game is told. One
+   that lands inside a texture's own block (in a 64 KiB chunk it shares
+   with the texture) takes that block, whose addresses then go out: from here on it is
+   in the raw global memory table like any window (raw_build). */
 static NvnRange *range_get(uint32_t slot, uint64_t off, uint64_t size)
 {
-    return range_make(slot, off, size, false);
+    NvnRange *e = range_make(slot, off, size, false);
+    if (e && e->tex_only) {
+        e->tex_only = false;
+        __atomic_add_fetch(&g_raw_gen, 1, __ATOMIC_RELEASE);
+    }
+    return e;
 }
 
 /* A texture's block. With texture_own_blocks and texture_size, a block of
@@ -7684,7 +7698,13 @@ static void raw_build(DkCmdBuf cb)
             continue;
         }
         for (const NvnRange *r = h->ranges; r; r = r->next) {
-            raw_add(e, &n, &lost, r->gpu, r->gpu + (r->hi - r->lo), r->gpu);
+            /* A texture's own block no address went out for: no shader
+               reads it raw, and one per texture (over 1500 in one game, next
+               to some 6900 other blocks) would push the table past its
+               rows. */
+            if (!r->tex_only) {
+                raw_add(e, &n, &lost, r->gpu, r->gpu + (r->hi - r->lo), r->gpu);
+            }
         }
         if (whole) {
             raw_add(e, &n, &lost, c, c + h->size, h->gpu);
