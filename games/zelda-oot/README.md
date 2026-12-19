@@ -48,6 +48,12 @@ stops the write; `caller_priority` is in v0.1.6 already):
 | #140 | `cpu_boost_mode` |
 | #160 | `gpu_upscale_standin` (+ `_shaders`) |
 
+For the movies: #54 (P4rfa1t; no key). The game uses the later SDK's
+`nn::codec` forms, and without #54 the runtime installs no decoder hooks.
+Its decoder worker also starts at first use, and libvpx gets fewer threads
+when the game has used most of its 96. The game's movies are AV1, so they
+also need the movie pack (`tools/host/o2n_movies.py` re-encodes them to VP9).
+
 For the RomFS: #161 (`tools/romfs-prep`, reads `romfs.ini`) and, optionally, #162 (RomFS image).
 
 To build the shader pack:
@@ -59,15 +65,12 @@ To build the shader pack:
 - #155: the game's main is ZBIC-compressed (NSO flags 0xff).
 - #156 and #157: the translator builds the game's upscaler networks.
 - #158: the anti-aliasing (SMAA) compute shaders.
-- #165 (`shaders.prekey`): optional prekey table (`tools/shaders/o2n_shprekey.py`)
-  that keys ~13,112 BNSH shaders at boot and frees ~258 MiB of shader code.
-- #166: translates raw global memory through the fork's per-pool
-  raw-address table (`o2nGlobal*`) instead of v0.1.5's raw windows.
 - #141 (`shader_dumps`): the console writes the shaders the pack lacks, for
   the fix pack below.
 
-Runtime fixes, with no key, that the fork's runs depended on: #87, #90, #91,
-#115 to #121, #125 to #131 and #136. #122 and #123 make crash reports
+Runtime fixes, with no key, that the fork's runs depended on: #87, #90,
+#115 to #121, #125 to #131 and #181 (PACGA and the in-flight IPC buffers are
+in v0.1.6 itself). #122 and #123 make crash reports
 readable.
 
 ## Settings
@@ -150,8 +153,8 @@ does not:
 3. The shader pack: the full extraction and build with
    `o2n_shbuild.py --profile games/zelda-oot` (or the desktop app's Shader
    pack step), which reads `profile.ini`'s `shader_*` lines.
-   With #165, build `shaders.prekey` with `o2n_shprekey.py` next to the pack.
-4. The fix pack, from the shaders the console dumps while the game runs. A
+4. The movie pack: `tools/host/o2n_movies.py` (the game's movies are AV1).
+5. The fix pack, from the shaders the console dumps while the game runs. A
    dump of the game alone cannot make it.
 
 Dump, icon and pack paths belong in the ignored `local.ini`. Don't share the
