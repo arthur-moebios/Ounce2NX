@@ -95,7 +95,7 @@ class DummyWorkgroup(unittest.TestCase):
                 self.assertIn(gone, live)
         self.assertIn('for (uint n = lid; n < 378u; n += 32u)', dead)
         self.assertIn('for (uint n = lid; n < 378u; n += 32u)', live)
-        self.assertIn('o2n_mi[g * 378u + n] = 0xffffffffu;', dead)
+        self.assertIn('o2n_mi[g * 378u + n] = unused;', dead)
         self.assertEqual(live.count('o2n_mesh_body();'), 1)
 
     def test_a_mesh_shader_without_a_task_has_no_such_way(self):
@@ -176,6 +176,35 @@ class PerPrimitive(unittest.TestCase):
                                 (self.control([(2, 2)]), 'both'),
                                 (self.control([(0, 0)], isbe=16), 'records')):
             self.assertIn(reason, om.mesh_info(*control)[1])
+
+
+class Indexed(unittest.TestCase):
+    """gpu_mesh_indexed: mesh parameter 7 bit 0 and the indexed pass-through vertex shader."""
+    def test_unused_primitives_follow_the_switch(self):
+        i = mesh_info(task=True)
+        g = om.wrap_compute(body_for(om.memory(i)[1]), i)
+        self.assertEqual(g.count('uint unused = (o2n_mp[7] & 1u) != 0u ? g * 64u : 0xffffffffu;'), 2)
+        self.assertNotIn('= 0xffffffffu;', g.replace('? g * 64u : 0xffffffffu;', ''))
+        # Points and lines keep 0xffffffff: the indexed draw takes triangles only.
+        i = mesh_info(verts=1)
+        self.assertIn('uint unused = 0xffffffffu;', om.wrap_compute(body_for(om.memory(i)[1]), i))
+
+    def test_indexed_vertex_shader(self):
+        i = mesh_info()
+        vs = om.vertex_shader(i, indexed=True)
+        self.assertIn('uint b = uint(gl_VertexID) * 6u;', vs)
+        self.assertNotIn('o2n_mi', vs)
+        self.assertEqual(vs.count('{'), vs.count('}'))
+        self.assertIn('o2n_mi[gl_VertexID]', om.vertex_shader(i))
+        for bad in (mesh_info(verts=2), prim_info()):
+            with self.assertRaises(ValueError):
+                om.vertex_shader(bad, indexed=True)
+
+    def test_key_matches_the_runtime(self):
+        xor = int(re.search(r'O2N_PACK_MESH_VSI_XOR (0x[0-9a-f]+)ull', HEADER)[1], 16)
+        self.assertEqual(xor, om.MESH_VSI_XOR)
+        self.assertNotEqual(om.MESH_VSI_XOR, om.MESH_VS_XOR)
+        self.assertEqual(om.vsi_key('0123456789abcdef'), '%016x' % (0x0123456789abcdef ^ xor))
 
 
 class PackFormat(unittest.TestCase):

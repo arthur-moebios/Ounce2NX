@@ -129,7 +129,9 @@ the Switch 1 GPU lacks; the runtime runs them as compute shaders
 (tools/shaders/o2n_mesh.py). They are never in the other shaders' build,
 and only built when the profile says so: its line shader_mesh = on (read
 like shader_host; off, the default, leaves them out, and the pack is as
-before; another value stops the build). Then their translator jobs
+before; another value stops the build). shader_mesh = indexed-vs builds
+them too, with o2n_meshbuild.py's --indexed-vs: also the indexed vertex
+shaders the runtime's gpu_mesh_indexed draws with. Then their translator jobs
 (o2n_mesh.py) go to <work dir>/mesh/in, their GLSL to mesh/glsl, and
 o2n_meshbuild.py's modules to mesh/out, which go into the pack ahead of
 the other shaders.
@@ -1723,7 +1725,9 @@ def norm(msg):
     return re.sub(r"'[^']*'", "'X'", msg)[:160]
 
 
-MESH_MODES = ("off", "on")  # the profile's shader_mesh values; off is the default
+# The profile's shader_mesh values; off is the default. indexed-vs: on, with
+# o2n_meshbuild.py's --indexed-vs.
+MESH_MODES = ("off", "on", "indexed-vs")
 
 
 def profile_mesh(path):
@@ -1759,8 +1763,9 @@ def mesh_rows(d):
 def mesh_build(opts):
     """The task and mesh shaders (see the docstring): <work dir>/mesh/out, or
     None when they are not built (shader_mesh = off, the default) or there are none."""
-    if opts.mesh != "on":
+    if opts.mesh == "off":
         return None
+    args = ["--indexed-vs"] if opts.mesh == "indexed-vs" else []
     rows = mesh_rows(opts.extract)
     if opts.keys:
         want = set()
@@ -1808,7 +1813,7 @@ def mesh_build(opts):
     here = os.path.dirname(os.path.abspath(__file__))
     stamp = {"uam": opts.tools["uam"], "xlate": opts.tools["xlate"],
              "tools": file_hash([os.path.join(here, f) for f in ("o2n_mesh.py", "o2n_meshbuild.py")]),
-             "shaders": h.hexdigest()}
+             "shaders": h.hexdigest(), "switches": args}
     stamp_path = os.path.join(md, "stamp.json")
     if read_json(stamp_path) == stamp and os.path.isdir(os.path.join(out, "dksh")):
         shutil.rmtree(ind, ignore_errors=True)
@@ -1839,8 +1844,9 @@ def mesh_build(opts):
     jobs = [j for j in jobs if os.path.exists(os.path.join(gd, j["key"] + ".glsl"))]
     with open(jp, "w") as f:
         json.dump(jobs, f)
-    print("o2n_shbuild: building them with o2n_meshbuild.py", flush=True)
-    r = subprocess.run([sys.executable, "-I", MESHBUILD, opts.uam, jp, gd, out],
+    print("o2n_shbuild: building them with o2n_meshbuild.py%s" % "".join(" " + a for a in args),
+          flush=True)
+    r = subprocess.run([sys.executable, "-I", MESHBUILD, opts.uam, jp, gd, out] + args,
                        capture_output=True, text=True)
     for line in r.stdout.splitlines():
         if line.startswith(("mesh and task shaders built", "FAIL")):

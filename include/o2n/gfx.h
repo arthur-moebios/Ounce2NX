@@ -432,6 +432,10 @@ void o2n_nvn_set_light_cap(uint32_t cap, bool alternate, uint32_t offset);
    fog grid the volumes hold each way (0 off), in turns with the game's own
    (alternate), and where the grid is. Boot, before the first dispatch. */
 void o2n_nvn_set_fog_grid(uint32_t percent, bool alternate, const O2nFogLayout *layout);
+/* gpu_mesh_indexed (o2n/config.h): NVN2 mesh draws of triangles go through
+   their mesh shader's indexed pass-through vertex shader where the pack has
+   one. Boot, before the first draw. */
+void o2n_nvn_set_mesh_indexed(bool on);
 /* gpu_marks: a GPU timestamp before each draw and dispatch, so a GPU fault
    report names the last one the GPU passed (a diagnostic). Boot. */
 void o2n_nvn_set_marks(bool on);

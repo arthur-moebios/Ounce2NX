@@ -2733,6 +2733,11 @@ def ini_text(profile, exefs=None):
         info += ("# Whether each run of copies is also fenced against the 3D engine\n"
                  "# (docs/profile.md).\ngpu_copy_sync = %s\n" % cps)
         print("game.ini: gpu_copy_sync = %s" % cps)
+    mi = read_choice(profile, "gpu_mesh_indexed", ("off", "on"))
+    if mi:
+        info += ("# Whether mesh draws of triangles are indexed where the shader pack\n"
+                 "# allows (docs/profile.md).\ngpu_mesh_indexed = %s\n" % mi)
+        print("game.ini: gpu_mesh_indexed = %s" % mi)
     for key, choices in CHOICE_KEYS:
         v = read_choice(profile, key, choices)
         if v:

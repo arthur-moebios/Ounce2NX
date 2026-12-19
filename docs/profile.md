@@ -392,6 +392,29 @@ gpu_event_equal_wait = at_least
 Use it only for such a game: a wait for an event to be cleared to 0 passes
 at once with it.
 
+`shader_mesh = indexed-vs` builds them too, and also, for each mesh shader
+of triangles, an indexed pass-through vertex shader, which the runtime
+draws with when `game.ini` has `gpu_mesh_indexed = on` (see below).
+
+## Mesh draws
+
+A game whose pack has task and mesh shaders (`shader_mesh`, above) has its
+mesh draws run by the runtime as compute work and a draw. These `game.ini`
+lines change how; each is off by default, and a game draws right without
+them.
+
+```
+gpu_mesh_indexed = on
+```
+
+Mesh draws of triangles are drawn indexed, through the indexed vertex
+shader that `shader_mesh = indexed-vs` adds to the pack. The GPU then runs that
+shader about once a vertex, not three times a triangle, which pays off in
+a game that draws much of its scenery with mesh shaders. A mesh shader the
+pack has no indexed vertex shader for (a pack built without
+`indexed-vs`, or a shader with outputs of its own for each primitive) stays
+unindexed.
+
 ## Thread priorities after a graphics wait
 
 Over a long session, a game's background threads could end up with a higher
