@@ -682,6 +682,9 @@ typedef struct {
        has had (nvn_dk.c tex_init), so a record that names the slot can tell
        when the slot has been given to another texture since. */
     uint32_t gen;
+    DkMemBlock native_mb;
+    uint32_t native_pool, native_slot, native_gen;
+    bool native_bgr;
 } NvnTexHost;
 
 typedef struct {
@@ -1083,6 +1086,7 @@ typedef struct {
     DkMemBlock mesh_mem;
     uint32_t mesh_off;
     uint32_t desc_gen; /* g_nvn_desc_gen when its cached headers were last dropped */
+    uint32_t native_tex_ver; /* last g_native_tex_ver invalidated on this queue */
 } NvnQueueHost;
 
 /* Swapchain images at most: as many as the game's window has textures
@@ -1361,6 +1365,7 @@ enum {
                            thread in a frame that is not shown; result: NVN_SYNC_* */
     NC_TEX_INIT,        /* p[0] NvnTex (filled by the caller), a[3] the game's return
                            address; out: slot in a[0] */
+    NC_TEX_INIT_NATIVE, /* p[0] texture, a[3..5] decoder pool, slot, BGR */
     NC_TEX_FINI,        /* a[0] slot */
     NC_SAMPLER_DESC,    /* p[0] NvnSamplerParams, out[0] DkSamplerDescriptor */
     NC_WIN_INIT,        /* a[0] window slot */

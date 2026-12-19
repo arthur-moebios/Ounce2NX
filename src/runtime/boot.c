@@ -36,6 +36,7 @@
 #include "o2n/log.h"
 #include "o2n/movie.h"
 #include "o2n/vdec.h"
+#include "o2n/video_mem.h"
 #include "o2n/npdm.h"
 #include "o2n/nso.h"
 #include "o2n/rewrite.h"
@@ -457,10 +458,8 @@ static uint64_t find_sym(const char *name, bool object)
     return 0;
 }
 
-/* The nn::codec video decoder (vdec.c): whether the game defines every
-   required entry point and every SDK function the decoder calls. With log,
-   says what is missing. */
-static bool vdec_complete(bool log)
+/* Report the decoder ABI before choosing between vdec and graphics hooks. */
+static bool vdec_complete(void)
 {
     uint32_t found = 0, required = 0;
     const char *missing = NULL;
@@ -476,27 +475,39 @@ static bool vdec_complete(bool log)
         }
     }
     if (!found) {
-        if (log) {
-            O2N_INFO("vdec: the game has no nn::codec video decoder");
-        }
+        O2N_INFO("vdec: the game has no nn::codec video decoder");
         return false;
     }
     if (missing) {
-        if (log) {
-            O2N_ERR("vdec: %u of %u nn::codec decoder functions found (no %s); the SDK's "
-                    "decoder stays, and it needs the Switch 2's decoder service",
-                    found, required, missing);
+        O2N_ERR("vdec: %u of %u nn::codec decoder functions found (no %s); the SDK's "
+                "decoder stays, and it needs the Switch 2's decoder service",
+                found, required, missing);
+        return false;
+    }
+    bool abi_complete = true;
+    for (uint32_t g = 0; g < g_o2n_vdec_abi_group_count; g++) {
+        const O2nVdecAbiGroup *group = &g_o2n_vdec_abi_groups[g];
+        bool matched = false;
+        for (size_t k = 0; k < O2N_ARRAY_SIZE(group->variants); k++) {
+            if (group->variants[k].symbol && find_sym(group->variants[k].symbol, false)) {
+                O2N_INFO("vdec: %s ABI: %s", group->name, group->variants[k].name);
+                matched = true;
+            }
         }
+        if (!matched) {
+            O2N_ERR("vdec: no supported %s ABI found; the SDK's decoder stays", group->name);
+        }
+        abi_complete &= matched;
+    }
+    if (!abi_complete) {
         return false;
     }
     for (uint32_t i = 0; i < g_o2n_vdec_sym_count; i++) {
         if (!find_sym(g_o2n_vdec_syms[i].name, g_o2n_vdec_syms[i].object) &&
             !g_o2n_vdec_syms[i].optional) {
-            if (log) {
-                O2N_ERR("vdec: the game does not define %s, which the runtime's decoder calls; "
-                        "the SDK's decoder stays",
-                        g_o2n_vdec_syms[i].name);
-            }
+            O2N_ERR("vdec: the game does not define %s, which the runtime's decoder calls; "
+                    "the SDK's decoder stays",
+                    g_o2n_vdec_syms[i].name);
             return false;
         }
     }
@@ -508,9 +519,6 @@ static bool vdec_complete(bool log)
    a patch failed. */
 static int install_vdec(O2nRewriteTarget *t, char *err, size_t errsz)
 {
-    if (!vdec_complete(true)) {
-        return 0;
-    }
     O2nVdecSdk sdk;
     memset(&sdk, 0, sizeof(sdk));
     for (uint32_t i = 0; i < g_o2n_vdec_sym_count; i++) {
@@ -1197,6 +1205,8 @@ static void supervise(Handle game_thread)
         g_sup_rounds++;
         g_o2n_step = "memory reclaim";
         o2n_reclaim_tick();
+        g_o2n_step = "decoder worker";
+        o2n_vdec_tick();
         g_o2n_step = "frame gap check";
         o2n_stall_gap_tick();
         g_o2n_step = "diagnostic file";
@@ -2278,7 +2288,7 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
            at a function's first instruction. The graphics table's stops for
            nn::codec step aside when the runtime's decoder takes it over. */
         bool hooked[O2N_HOOK_TABLE_MAX] = {false};
-        bool vdec_on = wrc == 0 && vdec_complete(false);
+        bool vdec_on = wrc == 0 && vdec_complete();
         for (uint32_t i = 0; i < g_o2n_gfx_hook_count && vdec_on; i++) {
             for (uint32_t j = 0; j < g_o2n_vdec_hook_count && !hooked[i]; j++) {
                 hooked[i] = strcmp(g_o2n_gfx_hooks[i].name, g_o2n_vdec_hooks[j].name) == 0;
@@ -2381,9 +2391,6 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
         /* The nn::codec video decoder (vdec.c): all or nothing. */
         if (wrc == 0) {
             vdec_hooks = vdec_on ? install_vdec(&t, rerr, sizeof(rerr)) : 0;
-            if (!vdec_on) {
-                vdec_complete(true);
-            }
             wrc = vdec_hooks < 0 ? -1 : 0;
         }
         /* The game's own debug print (game.ini game_log, o2n/gamelog.h), its
@@ -2594,7 +2601,7 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
         o2n_movie_start();
     }
     if (vdec_hooks > 0) {
-        o2n_vdec_start();
+        o2n_vdec_defer();
     }
     for (uint32_t m = 0; m < g_b.lay.count; m++) {
         const O2nModuleLayout *ml = &g_b.lay.mod[m];
@@ -3436,6 +3443,23 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
             }
             if (gi->zalias_probe) {
                 o2n_zalias_probe();
+            }
+            /* Extend the hidden side range downwards before any side users
+               start. Keep its lower part for graphics and its upper part
+               for decoder buffers. Fall back to the arena if unavailable. */
+            uint64_t top = g_o2n_gate.lazy_side;
+            if (top > g_o2n_gate.lazy_alias + O2N_VIDEO_SIDE_SIZE) {
+                uint64_t side = top - O2N_VIDEO_SIDE_SIZE;
+                MemoryInfo mi;
+                u32 page;
+                virtmemLock();
+                if (R_SUCCEEDED(svcQueryMemory(&mi, &page, side)) &&
+                    mi.type == MemType_Unmapped && mi.addr + mi.size >= top &&
+                    virtmemAddReservation((void *)(uintptr_t)side, O2N_VIDEO_SIDE_SIZE)) {
+                    g_o2n_gate.lazy_side = side;
+                    o2n_video_mem_init(side + O2N_SIDE_SIZE);
+                }
+                virtmemUnlock();
             }
             o2n_reclaim_own();
             o2n_pin_start();
