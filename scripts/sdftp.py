@@ -2760,6 +2760,12 @@ def ini_text(profile, exefs=None):
         info += ("# MiB off the used and total memory the game is told of (docs/profile.md).\n"
                  "memory_used_trim_mib = %d\n" % ut)
         print("game.ini: memory_used_trim_mib = %d" % ut)
+    rt = read_choice(profile, "runtime_threads", ("all", "lean"))
+    if rt:
+        info += ("# Which of the runtime's own helper threads start: lean leaves out\n"
+                 "# four, for a game that needs nearly all 96 (docs/profile.md).\n"
+                 "runtime_threads = %s\n" % rt)
+        print("game.ini: runtime_threads = %s" % rt)
     fxaa = read_scene_fxaa(profile, options)
     if fxaa:
         info += ("# FXAA on the DLSS stand-in's input, with an option only while it is on\n"
