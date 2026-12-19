@@ -47,7 +47,7 @@ TITLE_KEYS = ("name", "folder", "title_id", "version", "author", "display_versio
 OVERCLOCKING = ("not_required", "required")
 # Read only by the shader pack build (tools/shaders/o2n_shbuild.py), never
 # written to the console's game.ini.
-SHADER_BUILD_KEYS = ("shader_host", "shader_image", "shader_mesh",
+SHADER_BUILD_KEYS = ("shader_host", "shader_image", "shader_mesh", "shader_mesh_direct",
                      "shader_gfx_scratch_max", "shader_maxregs")
 # performance_profile = 0x<configuration> (game.ini): the default of the
 # game's Performance profile row in the settings app, the apm configuration

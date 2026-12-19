@@ -398,6 +398,20 @@ at once with it.
 of triangles, an indexed pass-through vertex shader, which the runtime
 draws with when `game.ini` has `gpu_mesh_indexed = on` (see below).
 
+```
+shader_mesh_direct = on
+```
+
+builds the mesh shaders so that they store their vertices and indices
+straight into the buffers the runtime draws from, instead of into shared
+memory first and copying them out at the end. The buffers hold the same
+words, so the runtime and the vertex shaders do not change; a mesh shader
+whose stores do not have the usual form keeps the copy. Use it for a game
+whose mesh shaders cost much GPU time: in the fork, Ocarina of Time's
+heaviest mesh shader went from 8.4 to 2.9 ms in a loading frame. Without
+the line (`off`) the pack is as before; it does nothing without
+`shader_mesh`.
+
 ## Mesh draws
 
 A game whose pack has task and mesh shaders (`shader_mesh`, above) has its
