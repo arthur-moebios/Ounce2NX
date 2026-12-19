@@ -39,6 +39,16 @@ Game options:
 | Indirect lighting | Game's choice, Half resolution | Half resolution |
 | Anti-aliasing | Forced FXAA, Off | Forced FXAA |
 
+Console:
+
+| Setting | Choices | Default |
+|---|---|---|
+| Console mode | Auto, Handheld, Docked | Handheld |
+| Performance profile | Cpu1020MhzGpu460MhzEmc1600Mhz (0x92220007), Cpu1020MhzGpu460MhzEmc1331Mhz (0x92220008), Cpu1020MhzGpu384MhzEmc1331Mhz (0x00020004), Cpu1020MhzGpu384Mhz (0x00010000) | Cpu1020MhzGpu460MhzEmc1600Mhz (0x92220007) |
+
+Console mode is the mode the game is told; Performance profile sets the
+clocks in handheld mode.
+
 ## Files
 
 - [profile.ini](profile.ini): title, update and settings defaults
