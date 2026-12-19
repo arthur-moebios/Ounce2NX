@@ -20,8 +20,11 @@ def cut(name,first,last):
 class ReadbackCached(unittest.TestCase):
     def test_a_readback_is_cached_only_after_the_gpu(self):
         part=cut('src/runtime/nvn.c','#define RB_MAX 8u','/* gpu_cached_pools (o2n/config.h). The Switch 2')
+        lookup=cut('src/runtime/nvn.c','/* As o2n_nvn_gpu_to_cpu, also in pools mapped in parts',
+                   '/* --- readbacks the CPU reads (gpu_readback_cached)')
         with tempfile.TemporaryDirectory() as directory:
             (Path(directory)/'readback.inc').write_text(part,encoding='utf-8')
+            (Path(directory)/'lookup.inc').write_text(lookup,encoding='utf-8')
             binary=Path(directory)/'readback_cached'
             subprocess.run(['cc','-O1','-g','-Wall','-Wno-unused-function','-fsanitize=address,undefined',
                             '-fno-omit-frame-pointer','-I',directory,str(ROOT/'tests/readback_cached.c'),
