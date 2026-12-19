@@ -1131,6 +1131,8 @@ def read_spin_sleep(path):
     if v not in ("on", "off"):
         die("%s: spin_sleep must be on or off" % at)
     return v
+
+
 def read_temporary_storage(path):
     """The profile's 'temporary_storage_size = <bytes>' (a title key, also in
     the NACP) for game.ini's temporary_storage, or None."""
