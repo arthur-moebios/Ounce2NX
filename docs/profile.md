@@ -43,8 +43,9 @@ Your own paths, never committed. Copy `games/local.ini.template` to
 | `icon` | the home-screen icon: a 256x256 baseline JPEG, at most 128 KiB |
 | `shader_pack` | the game's shader pack |
 | `movie_pack` | the game's movie pack |
-| `handheld_clocks` | `retail` (default), `memory_1600` or `system` |
-| `movie_size`, `movie_fps` | from older desktop apps, no longer read |
+| `dlc` | a folder with the game's DLC, when they are not in `dlc/` of the dump folder |
+| `dlc_off` | the IDs of the DLC not to copy, separated by spaces |
+| `handheld_clocks`, `movie_size`, `movie_fps` | from older desktop apps, no longer read |
 
 The dump must be the update the profile is made for. Its modules are
 compared with the profile's `module_id` lines, and another update is
@@ -74,8 +75,8 @@ new title needed). A key `sdftp.py` does not know stops the write, so none
 is left out:
 
 - memory: `memory = lazy | real`, `lazy_heap_mib`, `lazy_chunk_kib`;
-- settings defaults: `render`, `dynamic_floor`, `texture_size` and the
-  like, as in `config/settings.ini.example`;
+- settings defaults: `render`, `dynamic_floor`, `texture_size`,
+  `performance_profile` and the like, as in `config/settings.ini.example`;
 - patches, options, scene sizes, shader swaps and GPU switches.
 
 The profiles in `games/` show them in use, each with a comment. Some of
@@ -183,6 +184,23 @@ a game that draws much of its scenery with mesh shaders. A mesh shader the
 pack has no indexed vertex shader for (a pack built without
 `indexed-vs`, or a shader with outputs of its own for each primitive) stays
 unindexed.
+
+## Thread priorities after a graphics wait
+
+Over a long session, a game's background threads could end up with a higher
+priority than the game gave them, as high as the threads that draw each
+frame. They then took CPU time from that work, and frames got slower. So
+after a thread waits for the runtime's graphics helper, the runtime now
+gives it back the priority the game gave it. While a background thread uses
+the helper, it runs just above the game's main thread, so the main thread
+never waits behind it.
+
+If a game runs worse with this, this line in its profile brings back the
+old behaviour:
+
+```
+caller_priority = current
+```
 
 ## Several updates
 
