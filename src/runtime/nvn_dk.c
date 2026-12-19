@@ -11322,6 +11322,11 @@ static uint64_t g_mesh_idx_draws, g_mesh_vsi_found, g_mesh_vsi_missing;
    dispatch's and draw's arguments themselves; the task batches that did. */
 static bool g_mesh_task_args;
 static uint64_t g_mesh_targs_draws;
+/* gpu_mesh_cond (o2n/config.h): whether a task-fed mesh draw under the game's
+   render condition launches its tasks only when the condition holds; such
+   draws so far. */
+static bool g_mesh_cond;
+static uint64_t g_mcond_draws;
 
 void o2n_nvn_set_mesh_indexed(bool on)
 {
@@ -11331,6 +11336,11 @@ void o2n_nvn_set_mesh_indexed(bool on)
 void o2n_nvn_set_mesh_task_args(bool on)
 {
     g_mesh_task_args = on;
+}
+
+void o2n_nvn_set_mesh_cond(bool on)
+{
+    g_mesh_cond = on;
 }
 void o2nCmdBufSetRenderCondition(DkCmdBuf obj, DkGpuAddr addr, uint32_t mode);
 
@@ -11942,7 +11952,14 @@ static void mesh_draw(NvnQueueHost *q, const RecMeshDraw *r)
                count (meshfix writes 0 and 3 for an indirect draw); 12 the
                mesh workgroups reserved so far, which meshfix reads below;
                14 the mesh room, 15 the words of a payload. */
-            uint32_t tw[16] = {r->ind ? 0u : r->first + done, 0, nt, tn};
+            /* gpu_mesh_cond: under the game's render condition (which the
+               command buffer holds, ST_RENDER_COND) the tasks start with
+               room for none (word 2), and the push below gives them their
+               room only if the condition holds. Needs the task shader to
+               write the mesh arguments: meshfix would run whatever the
+               condition says. */
+            const bool gate = g_mesh_cond && targs && rs->cond_mode;
+            uint32_t tw[16] = {r->ind ? 0u : r->first + done, 0, gate ? 0u : nt, tn};
             tw[14] = cap;
             tw[15] = tpw;
             if (targs) {
@@ -11977,6 +11994,16 @@ static void mesh_draw(NvnQueueHost *q, const RecMeshDraw *r)
             dkCmdBufPushData(cb, tb, k_zero_payload, zsz);
             if (rs->cond_mode) {
                 o2nCmdBufSetRenderCondition(cb, rs->cond_addr, rs->cond_mode);
+            }
+            if (gate) {
+                /* Dropped by the 3D engine when the game's condition fails:
+                   then no task is live (an indirect draw's meshfix clamps
+                   with the same word), none launches a mesh workgroup, and
+                   the task shader writes a mesh dispatch of one workgroup
+                   that writes unused primitives only and a draw of none.
+                   Before the barrier, which lets the tasks read it. */
+                dkCmdBufPushData(cb, tpar + 8, &nt, 4);
+                g_mcond_draws++;
             }
             dkCmdBufBarrier(cb, DkBarrier_Full, DkInvalidateFlags_Shader);
             if (r->ind) {
@@ -12102,9 +12129,11 @@ static void mesh_draw(NvnQueueHost *q, const RecMeshDraw *r)
                  (unsigned)p->mi.verts, cap);
         if (g_mesh_indexed || g_mesh_task_args) {
             O2N_INFO("NVN: mesh draws so far: %lu batches indexed (%lu mesh shaders with an "
-                     "indexed vertex shader, %lu without), %lu task batches without meshfix",
+                     "indexed vertex shader, %lu without), %lu task batches without meshfix, %lu "
+                     "of them under the game's condition (gpu_mesh_cond)",
                      (unsigned long)g_mesh_idx_draws, (unsigned long)g_mesh_vsi_found,
-                     (unsigned long)g_mesh_vsi_missing, (unsigned long)g_mesh_targs_draws);
+                     (unsigned long)g_mesh_vsi_missing, (unsigned long)g_mesh_targs_draws,
+                     (unsigned long)g_mcond_draws);
         }
     }
 }

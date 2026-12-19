@@ -439,6 +439,18 @@ drawn; the frame pacing lines count the drops for each mesh shader. Each
 mesh draw it checks costs a small dispatch and a wait, and shaders that
 drop nothing for a while are checked less often.
 
+```
+gpu_mesh_cond = on
+```
+
+A game can draw under a condition (occlusion counters it wrote earlier).
+Only the final draw of a mesh draw follows it: its task and mesh shaders
+run whatever the condition says. With this line and `gpu_mesh_task_args =
+on`, a task-fed mesh draw the condition rejects launches no mesh
+workgroups. That pays off in a game whose mesh draws are mostly under
+conditions. Without `gpu_mesh_task_args` it does nothing (the boot log
+says so).
+
 ## Thread priorities after a graphics wait
 
 Over a long session, a game's background threads could end up with a higher
