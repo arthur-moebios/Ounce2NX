@@ -1921,6 +1921,17 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
              "runs less often",
              O2N_GAME_INFO_NAME, gi->flow_half_line);
     }
+    if (gi->light_cap_bad_line) {
+        FAIL("%s line %u: gpu_light_cap must be off, count, a number of lights from 1 to %u, or "
+             "such a number and alternate; gpu_light_cap_offset a byte offset, a multiple of 4 "
+             "below 0x10000",
+             O2N_GAME_INFO_NAME, gi->light_cap_bad_line, O2N_LIGHT_CAP_MAX);
+    }
+    if (gi->light_cap && !gi->has_light_cap_offset) {
+        FAIL("%s line %u: gpu_light_cap needs gpu_light_cap_offset, where the light loop's "
+             "limit is in its uniform buffer",
+             O2N_GAME_INFO_NAME, gi->light_cap_line);
+    }
     if (gi->skip_bad_line) {
         FAIL("%s line %u: gpu_skip takes 16-digit shader keys (64 in all)", O2N_GAME_INFO_NAME,
              gi->skip_bad_line);
@@ -3051,6 +3062,22 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
         o2n_nvn_set_flow_half(1u << gi->flow_half, gi->flow_half_keys, gi->flow_half_n);
         O2N_INFO("%s: %u compute shader(s) run in one frame of %u (gpu_flow_half)",
                  O2N_GAME_INFO_NAME, gi->flow_half_n, 1u << gi->flow_half);
+    }
+    if (gi->light_cap) {
+        o2n_nvn_set_light_cap(gi->light_cap, gi->light_cap_alternate != 0,
+                              gi->light_cap_offset);
+    }
+    if (gi->light_cap == O2N_LIGHT_CAP_COUNT) {
+        O2N_INFO("%s: the frame pacing summaries count the light loops' draws and limits "
+                 "(gpu_light_cap count, the limit at 0x%x); nothing is capped",
+                 O2N_GAME_INFO_NAME, gi->light_cap_offset);
+    } else if (gi->light_cap) {
+        O2N_INFO("%s: a pixel takes at most %u clustered lights%s (gpu_light_cap %u%s, the limit "
+                 "at 0x%x)",
+                 O2N_GAME_INFO_NAME, gi->light_cap,
+                 gi->light_cap_alternate ? ", in turns with the game's own limit" : "",
+                 gi->light_cap, gi->light_cap_alternate ? " alternate" : "",
+                 gi->light_cap_offset);
     }
     if (gi->skip_n) {
         o2n_nvn_set_skip(gi->skip, gi->skip_n);
