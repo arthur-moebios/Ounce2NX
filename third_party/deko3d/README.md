@@ -1,4 +1,4 @@
-# deko3d command buffer, zcull size, 2D blit width, fence semaphore, 3D target slice, render condition, raw 3D methods and copy engine fence
+# deko3d command buffer, zcull size, 2D blit width, fence semaphore, 3D target slice, render condition, raw 3D methods, copy engine fence and data cache invalidation
 
 `source/dk_cmdbuf.cpp` and `source/maxwell/gpu_3d_zcull.cpp` of deko3d 0.5.0
 (upstream tag `v0.5.0`, commit `5cc144d`) and the private headers they
@@ -78,6 +78,17 @@ driver (nvc0) on 16 bytes of GPU memory the caller gives:
 
 The runtime calls it at both ends of each run of copies when a profile sets
 `gpu_copy_sync = on` (`ce_sync` in `src/runtime/nvn_dk.c`).
+
+## The data cache invalidation
+
+`dkCmdBufBarrier` with `DkInvalidateFlags_Shader` writes the 3D engine's
+`INVALIDATE_SHADER_CACHES_NO_WFI` (method `0x0da4`) with `0x1011`: the shader
+data, constant and instruction caches. `o2n-deko3d.patch` also adds
+`o2n_dkCmdBufInvalidateData`, which writes `0x1010`, the same without the
+instruction bit. The runtime uses it for its own constant ring
+invalidations when a profile sets `gpu_data_invalidate = on` (`shader_inval`
+in `src/runtime/nvn_dk.c`), so the shaders that follow are not fetched from
+memory again.
 
 ## The fence semaphore
 

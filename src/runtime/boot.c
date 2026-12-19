@@ -1766,6 +1766,10 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
         FAIL("%s line %u: gpu_cond_wait must be off, on, needed or stores", O2N_GAME_INFO_NAME,
              gi->cond_wait_bad_line);
     }
+    if (gi->data_invalidate_bad_line) {
+        FAIL("%s line %u: gpu_data_invalidate must be off, on or alternate", O2N_GAME_INFO_NAME,
+             gi->data_invalidate_bad_line);
+    }
     if (gi->tiled_cache_bad_line) {
         FAIL("%s line %u: gpu_tiled_cache must be off, on or alternate", O2N_GAME_INFO_NAME,
              gi->tiled_cache_bad_line);
@@ -2727,6 +2731,14 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
                  gi->cond_wait == O2N_COND_WAIT_STORES   ? "stores"
                  : gi->cond_wait == O2N_COND_WAIT_NEEDED ? "needed"
                                                          : "on");
+    }
+    o2n_nvn_set_data_invalidate(gi->data_invalidate);
+    if (gi->data_invalidate != O2N_DATA_INVALIDATE_OFF) {
+        O2N_INFO("%s: the runtime's own shader cache invalidations keep the instruction cache "
+                 "unless code was uploaded%s (gpu_data_invalidate %s)",
+                 O2N_GAME_INFO_NAME,
+                 gi->data_invalidate == O2N_DATA_INVALIDATE_ON ? "" : ", in turns (alternate)",
+                 gi->data_invalidate == O2N_DATA_INVALIDATE_ON ? "on" : "alternate");
     }
     o2n_nvn_set_sync_ahead(gi->sync_ahead);
     if (gi->sync_ahead != O2N_SYNC_AHEAD_OFF) {
