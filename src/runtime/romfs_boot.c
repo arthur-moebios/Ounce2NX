@@ -428,6 +428,14 @@ static uint32_t image_read(uint64_t off, uint64_t addr, uint64_t size)
     return 0;
 }
 
+/* image_read as the O2nIpcRomStorage read (o2n/ipc.h), which has a context
+   since v0.1.6 (DLC images); the game's image needs none. */
+static uint32_t image_storage_read(void *ctx, uint64_t off, uint64_t addr, uint64_t size)
+{
+    (void)ctx;
+    return image_read(off, addr, size);
+}
+
 static uint32_t image_read_raw(uint64_t off, uint64_t addr, uint64_t size)
 {
     if (off > g_image_size || size > g_image_size - off) {
@@ -511,7 +519,8 @@ static int image_start(const char *dir, const char *dev)
         return 0;
     }
     g_storage.size = g_image_size;
-    g_storage.read = image_read;
+    g_storage.read = image_storage_read;
+    g_storage.ctx = NULL;
     o2n_ipc_set_rom_storage(&g_storage);
     O2N_INFO("romfs image: %s, %u parts, 0x%lx bytes, %lu ms; served for fsp-srv 200 (the romfs "
              "folder is not listed)",
