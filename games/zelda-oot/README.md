@@ -125,8 +125,8 @@ does not:
   #99). Upstream's RAM compression has not been tried with this game.
 - Raw GPU addresses. The fork translates shaders that read memory by GPU
   address (the game's GPU culling, among others) to its own table of the
-  game's pools (`xlate-host.json`, proposed for discussion in #166); without
-  it, upstream uses its raw windows, which are untested with this game.
+  game's pools; here they use upstream's raw window, with #102, #138 and #181
+  so that it covers this profile's pools. Untested with this game.
 - Speed: the GPU is the limit. In the fork, handheld with the console
   overclocked (CPU 1785 MHz, GPU 614 MHz, memory 1600 MHz), most of the play
   took 35 to 43 ms a frame on battery. On the charger (GPU 922 MHz), with the
