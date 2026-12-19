@@ -72,6 +72,24 @@ an unused primitive's indices as its workgroup's vertex 0 (a triangle of no area
 shader about once a vertex, not once an index. With the bit clear (the runtime's default) the
 wrapper writes what it wrote before.
 
+Direct output (wrap_compute(direct=True), o2n_meshbuild.py --direct-out, the profile's
+shader_mesh_direct = on): the body's stores of vertex components and index bytes go straight to the
+vertex and index buffers, at the places the copies at the end of the older wrapper give them,
+instead of through shared memory. Same buffers, same layout, same pass-through vertex shaders: the
+runtime does not know the difference. What goes: zeroing and reading back the whole stage memory, a
+compare-and-swap loop for each index byte (12 a thread in a meshlet shader of Ocarina of Time), and
+1 to 17 KiB of shared memory a workgroup, which leaves only the task's payload there. What the
+zeroed stage memory gave what a body leaves out stays: an index byte is vertex 0's, a vertex's
+position zero (its other words are then whatever the buffer held, where they were zero; the
+position is what gpu_mesh_cull reads). The unused primitives are written last, as before. With so
+little shared memory left, a payload read by a workgroup number past the payload (a task's count
+gone wrong) would leave it, which the GPU stops on, where the older wrapper's had room for it: such
+reads are kept inside, and take a zeroed word. The same bodies get their 64-bit shifts without
+branches (short_shifts). A shader of another form (a store the two forms direct_out takes do not
+cover, per-primitive outputs, other than 32 threads) keeps the older wrapper. The order of the
+stores to one address (cleared, then the body's, then an unused primitive's) is the program's: a
+workgroup of 32 threads is one warp, and a barrier stands between the steps.
+
 Raw global memory goes through the translator's window binding (QueryHostRawWindow), as in the other
 shaders. The wrapper's own storage buffers are bindings 11 to 15 (SB_*): o2n_meshbuild.py refuses a
 shader whose own bindings reach them.
@@ -353,10 +371,353 @@ def bound_loops(glsl):
     return _DO_WHILE_END.sub(lambda m: "%swhile ((%s) && ++o2n_iters < %du);" % (m[1], m[2], LOOP_MAX), glsl)
 
 
-def wrap_compute(glsl, i):
+# The translator writes a 64-bit shift (the game's bit field reads: SHF) as nested conditions on the
+# amount, which uam compiles to 2 or 3 branches of some 13 clocks a step each; a meshlet shader has 20
+# to 120 of them. short_shifts writes the same values without branches:
+#   t < 32u ? (int(t) == 0 ? lo : int(lo >> int(t)) | hi << 32 - int(t)) : (uint(u) < 32u ? int(hi >> u) : 0)
+#     the low word of hi:lo >> t, with u = t - 32                         -> o2n_shr64(lo, hi, t)
+#   t < 32u ? (int(t) == 0 ? C : C << int(t) | int(0u >> 32 - int(t))) : (uint(u) < 32u ? 0 << u : 0)
+#     the low word of C << t, C 1 or -1                                   -> o2n_shl(C, t)
+#   t < 32u ? int(uint(a) >> int(t)) : 0, and a << t                      -> o2n_shr, o2n_shl
+# and, for an amount known to be under 32 (x & 31), the same without the last choice (o2n_*w).
+_SS_T = r"temp_\d+"
+_SS_A = r"(?:floatBitsToInt\(%s\)|int\(%s\)|%s)" % (_SS_T, _SS_T, _SS_T)
+_SS_U = r"(?:floatBitsToUint\(%s\)|uint\(%s\)|%s)" % (_SS_T, _SS_T, _SS_T)
+_SS_N = r"(?P<c>(?P<t>%s)|uint\((?P<s>%s)\)) < 32u" % (_SS_T, _SS_T)  # a uint amount, or an int one
+_SS_I = r"(?:int\((?P=t)\)|(?P=s))"
+_SS_SHR64 = re.compile(
+    _SS_N + r" \? \(%s == 0 \? (?P<lo>%s) : int\((?P<ul>%s) >> %s\) \| (?P<hi>%s) << 32 - %s\)"
+    r" : \(uint\((?P<u>%s)\) < 32u \? int\((?P<uh>%s) >> (?P=u)\) : 0\)" % (_SS_I, _SS_A, _SS_U, _SS_I, _SS_A, _SS_I, _SS_T, _SS_U))
+_SS_SHLC = re.compile(
+    _SS_N + r" \? \(%s == 0 \? (?P<k>-?1) : (?P=k) << %s \| int\(0u >> 32 - %s\)\)"
+    r" : \(uint\((?P<u>%s)\) < 32u \? 0 << (?P=u) : 0\)" % (_SS_I, _SS_I, _SS_I, _SS_T))
+_SS_SHR = re.compile(_SS_N + r" \? int\((?P<a>%s) >> %s\) : 0(?![\w.])" % (_SS_U, _SS_I))
+_SS_SHL = re.compile(_SS_N + r" \? (?P<a>%s) << %s : 0(?![\w.])" % (_SS_A, _SS_I))
+_SS_MASK = re.compile(r"!\(uint\((%s)\) > 31u\) \? ~\((o2n_shlw?\(-?1, uint\(%s\)\))\) : -1(?![\w.])" % (_SS_T, _SS_T))
+_SS_DEF = re.compile(r"^\s*(temp_\d+) = (.*);$", re.M)
+SHORT_SHIFTS = """
+int o2n_shr64w(int lo, int hi, uint t) { return int(uint(lo) >> t) | (hi << 1) << (t ^ 31u); }
+int o2n_shr64(int lo, int hi, uint t)
+{
+    uint s = t & 31u;
+    int high = mix(0, int(uint(hi) >> s), t < 64u);
+    return mix(high, int(uint(lo) >> s) | (hi << 1) << (s ^ 31u), t < 32u);
+}
+int o2n_shlw(int a, uint t) { return a << t; }
+int o2n_shl(int a, uint t) { return mix(0, a << (t & 31u), t < 32u); }
+int o2n_shrw(int a, uint t) { return int(uint(a) >> t); }
+int o2n_shr(int a, uint t) { return mix(0, int(uint(a) >> (t & 31u)), t < 32u); }
+"""
+
+
+def short_shifts(body):
+    """(the body with those shifts written shorter, how many): for an amount whose definition is not
+    the one above, the text stays."""
+    defs = {}
+    for m in _SS_DEF.finditer(body):
+        defs.setdefault(m[1], []).append(m[2])
+
+    def one(t):
+        d = defs.get(t)
+        return d[0] if d and len(d) == 1 else ""
+
+    def under32(t, deep=0):
+        """Whether t's only definition keeps it under 32."""
+        d = one(t)
+        m = re.match(r"^min\(uint\((.*)\), (?:32|64)u\)$", d)
+        if m:
+            d = m[1]
+            if _DO_TEMP.match(d):
+                return deep < 4 and under32(d, deep + 1)
+        return bool(re.match(r"^(?:temp_\d+|int\(uint\(temp_\d+\) >> \d+\)|int\(temp_\d+ >> \d+\)) & 31$", d))
+
+    def high_of(m):
+        t = m["t"] or m["s"]
+        return one(m["u"]) in ("int(%s) - 32" % t, "%s - 32" % t)
+
+    count = [0]
+
+    def call(m, name, args):
+        count[0] += 1
+        t = m["t"] or m["s"]
+        return "o2n_%s%s(%s, uint(%s))" % (name, "w" if under32(t) else "", args, t)
+
+    uints = set(re.findall(r"^    uint (temp_\d+);$", body, re.M))
+
+    def logical(u):
+        """Whether u >> n is the unsigned shift: a bare temporary is one only when declared uint."""
+        return not _DO_TEMP.match(u) or u in uints
+
+    def same(a, b):
+        """a (an int form) and b (a uint form) are one temporary's bits."""
+        return re.search(_SS_T, a)[0] == re.search(_SS_T, b)[0] and logical(b)
+
+    def as_int(u):
+        m = re.match(r"^(floatBitsToUint|uint)\((temp_\d+)\)$", u)
+        return ("floatBitsToInt(%s)" if m[1] == "floatBitsToUint" else "int(%s)") % m[2] if m else "int(%s)" % u
+
+    body = _SS_SHR64.sub(lambda m: call(m, "shr64", "%s, %s" % (m["lo"], m["hi"]))
+                         if high_of(m) and same(m["lo"], m["ul"]) and same(m["hi"], m["uh"]) else m[0], body)
+    body = _SS_SHLC.sub(lambda m: call(m, "shl", m["k"]) if high_of(m) else m[0], body)
+    body = _SS_SHR.sub(lambda m: call(m, "shr", as_int(m["a"])) if logical(m["a"]) else m[0], body)
+    body = _SS_SHL.sub(lambda m: call(m, "shl", m["a"]), body)
+    body = _SS_MASK.sub(lambda m: "mix(-1, ~%s, uint(%s) <= 31u)" % (m[2], m[1]), body)
+    return body, count[0]
+
+
+# The translator's stores to a mesh shader's output area: a vertex component's word at
+# <vertex base> + <constant>, the base (v >> 5) * <bytes of 32 vertices> + (v & 31) * 4, and an
+# index byte or the primitive count's through its 8-bit store helper.
+_DO_WORD = re.compile(r"^(\s*)shared_memory\[int\(uint\((.+) \+ (0x[0-9A-Fa-f]+|\d+)\) >> 2\)\] = (.*);$")
+_DO_BYTE = re.compile(r"^(\s*)dmsh_shared_store8_\d+\((.*)\);$")
+_DO_HELPER = re.compile(r"^void dmsh_shared_store8_\d+\(int a0, int a1\)(?:;\n|\n\{\n.*?^\}\n)", re.M | re.S)
+_DO_TEMP = re.compile(r"^temp_\d+$")
+_DO_CONST = re.compile(r"(?<![\w.])(0x[0-9A-Fa-f]+|\d+)(?![\w.])")
+# the vertex's number in a base: (int(v >> 5)) * S + (124 & int(v) * 4), and with int(uint(v) >> 5), << 2, << n for * S
+_DO_BASE = re.compile(
+    r"^\((?:\()?int\((?:uint\((?P<a>temp_\d+)\)|(?P<b>temp_\d+)) >> 5\)(?:\) \* (?P<s>0x[0-9A-Fa-f]+|\d+)| << (?P<n>\d+)\))"
+    r" \+ \(124 & (?:int\((?P<c>temp_\d+)\)|(?P<d>temp_\d+)) (?:\* 4|<< 2)\)$")
+
+
+def _first_arg(a):
+    """The text of a call's first argument and of the rest."""
+    depth = 0
+    for n, c in enumerate(a):
+        depth += (c in "([") - (c in ")]")
+        if c == "," and depth == 0:
+            return a[:n], a[n + 1:].strip()
+    return a, ""
+
+
+def _base_vertex(expr, span):
+    """The vertex's number (a uint expression) of a base whose definition is expr, or None."""
+    m = _DO_BASE.match(expr)
+    if not m:
+        return None
+    v, w = m["a"] or m["b"], m["c"] or m["d"]
+    if v != w or (int(m["s"], 0) if m["s"] else 1 << int(m["n"])) != span:
+        return None
+    return "uint(%s)" % v
+
+
+def _payload_reads(line, low):
+    """(line, why not): its shared memory reads by an index that is not a constant kept at or under
+    word low, the zeroed word after the payload."""
+    at = 0
+    while True:
+        s = line.find("shared_memory[", at)
+        if s < 0:
+            return line, None
+        a = e = s + len("shared_memory[")
+        depth = 1
+        while depth and e < len(line):
+            depth += (line[e] == "[") - (line[e] == "]")
+            e += 1
+        x = line[a:e - 1]
+        if depth or line[e:].startswith(" = "):
+            return line, "shared memory used as %s" % line.strip()[:80]
+        if _DO_CONST.fullmatch(x):
+            if int(x, 0) >= low:
+                return line, "a word read at %s" % x
+            at = e
+            continue
+        new = "min(uint(%s), %du)" % (x, low)
+        line = line[:a] + new + line[e - 1:]
+        at = a + len("min(uint(")  # the reads inside its index
+
+
+def direct_out(body, i):
+    """(the translated body with its output stores going to the buffers, the vertex words it never
+    stores), or (None, why not): module docstring. body: after the main's name is changed."""
+    lay, _size = memory(i)
+    out, prim, nw = lay[2], lay[3], words_of(i)
+    span = nw * BLOCK * 4
+    if i["threads"] != BLOCK:
+        return None, "%d threads a workgroup" % i["threads"]
+    if i["primitive"] or i["primitive_system"]:
+        return None, "per-primitive outputs"  # stored after the vertices, in places not told apart here
+    body = _DO_HELPER.sub("", body)
+    lines, res, bases, seen = body.split("\n"), [], set(), set()
+    for l in lines:
+        m = _DO_WORD.match(l)
+        if m and int(m[3], 0) >= out:
+            k, off = divmod(int(m[3], 0) - out, BLOCK * 4)
+            if off or k >= nw:
+                return None, "a word stored at %s" % m[3]
+            seen.add(k)
+            if _DO_TEMP.match(m[2]):
+                bases.add(m[2])
+                at = "o2n_at_" + m[2][5:]
+            else:
+                v = _base_vertex(m[2], span)
+                if v is None:
+                    return None, "a vertex base %s" % m[2]
+                at = "o2n_vertex(%s)" % v
+            res.append("%so2n_mv[%s + %du] = %s;" % (m[1], at, k, m[4]))
+            continue
+        m = _DO_BYTE.match(l)
+        if m:
+            a, v = _first_arg(m[2])
+            if _DO_CONST.fullmatch(a):
+                if int(a, 0) != prim + 3:
+                    return None, "a byte stored at %s" % a
+                res.append("%so2n_np = uint(%s) & 0xffu;" % (m[1], v))
+                continue
+            n = re.match(r"^(.+) \+ (0x[0-9A-Fa-f]+|\d+)$", a)
+            if not n or int(n[2], 0) < prim + 4:
+                return None, "a byte stored at %s" % a
+            res.append("%so2n_index(uint(%s) + %du, uint(%s));" % (m[1], n[1], int(n[2], 0) - prim - 4, v))
+            continue
+        res.append(l)
+    # What is left in shared memory: the workgroup's number and the task's payload, only read.
+    for at, l in enumerate(res):
+        if "shared_memory[" not in l or l.startswith("shared "):
+            continue
+        if any(int(c, 0) >= out for x in re.findall(r"\bshared_memory\[(.*)\]", l) for c in _DO_CONST.findall(x)):
+            return None, "shared memory used as %s" % l.strip()[:80]
+        res[at], why = _payload_reads(l, out >> 2)
+        if why:
+            return None, why
+    # A base's place in the vertex buffer, worked out once, where the base is.
+    done, got = [], set()
+    for l in res:
+        done.append(l)
+        m = re.match(r"^(\s+)(temp_\d+) = (.*);$", l)
+        if m and m[2] in bases:
+            v = _base_vertex(m[3], span)
+            if v is None:
+                v = "o2n_base(uint(%s))" % m[2]
+            done.append("%so2n_at_%s = o2n_vertex(%s);" % (m[1], m[2][5:], v))
+            got.add(m[2])
+    if got != bases:
+        return None, "a vertex base without a definition"
+    text = "\n".join(done)
+    head = re.compile(r"^void o2n_mesh_body\(\)\s*\{\n", re.M)
+    if len(head.findall(text)) != 1:
+        return None, "not one body"
+    decl = "".join("    uint o2n_at_%s = 0u;\n" % b[5:] for b in sorted(bases))
+    return head.sub(lambda m: m[0] + decl, text), sorted(set(range(nw)) - seen)
+
+
+def wrap_direct(body, i, missing):
+    """The wrapper of a body direct_out changed."""
+    lay, _size = memory(i)
+    nw, max_v, max_p, verts, threads = words_of(i), i["max_v"], i["max_p"], i["verts"], i["threads"]
+    low = lay[2] >> 2
+    n_idx = max_p * verts
+    task = i["task"]
+    zero = sorted(set(k for k, (n, _c) in enumerate(i["vertex"]) if n is None) | set(missing))
+    decl = f"""shared uint shared_memory[{low + 1}];  // the last word stays 0: _payload_reads
+// Ounce2NX direct output (tools/shaders/o2n_mesh.py): where the body's vertices and indices go.
+shared uint o2n_np;
+uint o2n_vb = 0u, o2n_ib = 0u;
+layout (binding = {SB_PARAM}, std430) readonly buffer _o2n_mp {{ uint o2n_mp[]; }};
+layout (binding = {SB_VTX}, std430) writeonly buffer _o2n_mv {{ uint o2n_mv[]; }};
+layout (binding = {SB_IDX}, std430) writeonly buffer _o2n_mi {{ uint o2n_mi[]; }};
+{SHORT_SHIFTS.strip()}
+
+uint o2n_vertex(uint v)
+{{
+    return (o2n_vb + min(v, {max_v - 1}u)) * {nw}u;
+}}
+
+uint o2n_base(uint b)
+{{
+    uint q = {" + ".join("(b >= %du ? 1u : 0u)" % (k * nw * BLOCK * 4) for k in range(1, blocks_of(max_v))) or "0u"};
+    return q * {BLOCK}u + ((b - q * {nw * BLOCK * 4}u) >> 2);
+}}
+
+void o2n_index(uint n, uint v)
+{{
+    if (n < {n_idx}u)
+    {{
+        o2n_mi[o2n_ib + n] = o2n_vb + min(v & 0xffu, {max_v - 1}u);
+    }}
+}}"""
+    body = _SHARED.sub(lambda m: decl, body)
+    unused = "%s0xffffffffu" % ("(p7 & 1u) != 0u ? o2n_vb : " if verts == 3 else "")
+    clear = f"""        for (uint v = lid; v < {max_v}u; v += {threads}u)
+        {{
+            uint o = o2n_vertex(v);
+""" + "".join("            o2n_mv[o + %du] = 0u;\n" % k for k in zero) + "        }\n"
+    if task:
+        pw = i["payload"] // 4
+        tdecl = (f"layout (binding = {SB_TPAY}, std430) readonly buffer _o2n_tpay {{ uint o2n_tpay[]; }};\n"
+                 f"layout (binding = {SB_TMAP}, std430) readonly buffer _o2n_tmap {{ uint o2n_tmap[]; }};\n")
+        params = "    uint p0 = o2n_mp[0], p2 = o2n_mp[2], p3 = o2n_mp[3], p7 = o2n_mp[7], stride = o2n_mp[13], p14 = o2n_mp[14];\n"
+        live = "gi < min(p3, p2)"
+        start = f"""        uint tt = o2n_tmap[2u * gi], kk = o2n_tmap[2u * gi + 1u];
+        uint from = min(tt, max(p14, 1u) - 1u) * stride;
+        if (lid < {(INPUT >> 2) + 1}u)
+        {{
+            shared_memory[lid < {INPUT >> 2}u ? lid : {low}u] = lid == 0u ? kk : 0u;
+        }}
+        for (uint w = lid; w < {low - (INPUT >> 2)}u; w += {threads}u)
+        {{
+            // The header's word at +0 is the workgroup's number among its task's (wrap_compute).
+            uint d = 0u;
+            if (w < min({pw}u, stride))
+            {{
+                d = o2n_tpay[from + w];
+            }}
+            shared_memory[{INPUT >> 2}u + w] = w == 0u ? kk : d;
+        }}
+"""
+    else:
+        tdecl = ""
+        params = "    uint p0 = o2n_mp[0], p7 = o2n_mp[7];\n"
+        live = "true"
+        start = f"""        for (uint w = lid; w < {low + 1}u; w += {threads}u)
+        {{
+            shared_memory[w] = w == 0u ? gi : 0u;
+        }}
+"""
+    return body + f"""
+// Ounce2NX mesh wrapper (tools/shaders/o2n_mesh.py): {max_v} vertices of {nw} words, {max_p} primitives of {verts}{", fed by a task" if task else ""}, direct output.
+{tdecl}
+void main()
+{{
+    uint lid = gl_LocalInvocationID.x;
+    uint g = gl_WorkGroupID.x;
+{params}    uint gi = p0 + g;
+    o2n_vb = g * {max_v}u;
+    o2n_ib = g * {n_idx}u;
+    // gpu_mesh_indexed (module docstring): an unused triangle as one of no area.
+    uint unused = {unused};
+    uint np = 0u;
+    // A workgroup no task launched (module docstring) writes unused primitives only. The whole
+    // workgroup takes the same way, so that its barriers stay matched.
+    if ({live})
+    {{
+{start}        if (lid == 0u)
+        {{
+            o2n_np = 0u;
+        }}
+{clear}        for (uint n = lid; n < {n_idx}u; n += {threads}u)
+        {{
+            o2n_mi[o2n_ib + n] = o2n_vb;
+        }}
+        memoryBarrierShared();
+        barrier();
+        o2n_mesh_body();
+        memoryBarrierShared();
+        barrier();
+        np = min(o2n_np, {max_p}u) * {verts}u;
+    }}
+    // From this thread's first index at or past the body's primitives.
+    for (uint n = lid + (np > lid ? (np - lid + {threads - 1}u) / {threads}u * {threads}u : 0u); n < {n_idx}u; n += {threads}u)
+    {{
+        o2n_mi[o2n_ib + n] = unused;
+    }}
+}}
+"""
+
+
+def wrap_compute(glsl, i, direct=False):
     """The translated body (a compute shader whose main is the mesh shader's) with the wrapper's main:
     the stage memory zeroed and the workgroup's number set, the body, then the vertices and indices
-    copied out (module docstring)."""
+    copied out (module docstring). direct: the body stores them itself, when it has the form for it
+    (direct output)."""
     lay, size = memory(i)
     m = _SHARED.search(glsl)
     if not m:
@@ -367,6 +728,10 @@ def wrap_compute(glsl, i):
     if len(_MAIN.findall(glsl)) != 1:
         raise ValueError("not one main() in the translated body")
     body = bound_loops(_MAIN.sub("void o2n_mesh_body()", glsl))
+    if direct:
+        changed, missing = direct_out(short_shifts(body)[0], i)
+        if changed is not None:
+            return wrap_direct(changed, i, missing)
     nw, max_v, max_p, verts, threads = words_of(i), i["max_v"], i["max_p"], i["verts"], i["threads"]
     out, prim, sv, pw = lay[2] >> 2, lay[3], len(i["vertex"]), len(i["primitive"])
     # gpu_mesh_indexed (module docstring): an unused triangle as one of no area.

@@ -131,7 +131,10 @@ and only built when the profile says so: its line shader_mesh = on (read
 like shader_host; off, the default, leaves them out, and the pack is as
 before; another value stops the build). shader_mesh = indexed-vs builds
 them too, with o2n_meshbuild.py's --indexed-vs: also the indexed vertex
-shaders the runtime's gpu_mesh_indexed draws with. Then their translator jobs
+shaders the runtime's gpu_mesh_indexed draws with. The line
+shader_mesh_direct = on (off without it; another value stops the build)
+adds o2n_meshbuild.py's --direct-out: the mesh shaders store their vertices
+and indices without a copy in shared memory. Then their translator jobs
 (o2n_mesh.py) go to <work dir>/mesh/in, their GLSL to mesh/glsl, and
 o2n_meshbuild.py's modules to mesh/out, which go into the pack ahead of
 the other shaders.
@@ -609,7 +612,7 @@ class Opts:
         if self.profile and self.no_profile:
             die("--profile and --no-profile do not go together")
         self.swaps = profile_swaps(self.profile) if self.profile else {}
-        self.mesh = profile_mesh(self.profile) if self.profile else "off"
+        self.mesh, self.mesh_direct = profile_mesh(self.profile) if self.profile else ("off", False)
         prof_host, self.profile_images = (profile_shader_lines(self.profile) if self.profile
                                           else ({}, set()))
         self.host_answers = {}
@@ -1728,25 +1731,35 @@ def norm(msg):
 # The profile's shader_mesh values; off is the default. indexed-vs: on, with
 # o2n_meshbuild.py's --indexed-vs.
 MESH_MODES = ("off", "on", "indexed-vs")
+# The profile's shader_mesh_direct values; off is the default. on: with
+# o2n_meshbuild.py's --direct-out (mesh shaders built at all only by
+# shader_mesh).
+MESH_DIRECT = ("off", "on")
 
 
 def profile_mesh(path):
-    """The profile's shader_mesh value (MESH_MODES), "off" without the line.
-    Stops at another value, naming the profile's file and line."""
+    """(the profile's shader_mesh value (MESH_MODES), "off" without the line;
+    whether its shader_mesh_direct is on). Stops at another value, naming the
+    profile's file and line."""
     sys.path.insert(0, os.path.join(ROOT, "scripts"))
     import o2n_profile
     try:
         lines = o2n_profile.lines(path)
     except o2n_profile.ProfileError as e:
         die(str(e))
-    mode = "off"
+    mode, direct = "off", "off"
     for at, line in lines:
         k, v = line.split("=", 1)
+        v = " ".join(v.split(" #", 1)[0].split())
         if k.strip() == "shader_mesh":
-            mode = " ".join(v.split(" #", 1)[0].split())
+            mode = v
             if mode not in MESH_MODES:
                 die("%s: shader_mesh must be %s" % (at, " | ".join(MESH_MODES)))
-    return mode
+        elif k.strip() == "shader_mesh_direct":
+            direct = v
+            if direct not in MESH_DIRECT:
+                die("%s: shader_mesh_direct must be %s" % (at, " | ".join(MESH_DIRECT)))
+    return mode, direct == "on"
 
 
 def mesh_rows(d):
@@ -1765,7 +1778,8 @@ def mesh_build(opts):
     None when they are not built (shader_mesh = off, the default) or there are none."""
     if opts.mesh == "off":
         return None
-    args = ["--indexed-vs"] if opts.mesh == "indexed-vs" else []
+    args = (["--indexed-vs"] if opts.mesh == "indexed-vs" else []) + (
+        ["--direct-out"] if opts.mesh_direct else [])
     rows = mesh_rows(opts.extract)
     if opts.keys:
         want = set()
