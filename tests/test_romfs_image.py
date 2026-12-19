@@ -2,9 +2,10 @@
 """tools/host/o2n_romfs_image.c on a small made-up RomFS: the image is read
 back the way the game's RomFS reader and the runtime's image_find (a path
 through the hash tables, src/runtime/romfs_boot.c) read it, and every file
-must come out as it went in. Needs only python3 and a C compiler (cc, or
-$CC); no game data. The tool is built with 4 KiB parts so the image crosses
-parts.
+must come out as it went in. The card's side (dump.c, remove.c) must find
+and remove the image with no romfs folder beside it. Needs only python3 and
+a C compiler (cc, or $CC); no game data. The tool is built with 4 KiB parts
+so the image crosses parts.
 
   python3 -m unittest discover -s tests -p 'test_romfs_image.py'
 """
@@ -157,6 +158,84 @@ class RomfsImageTest(unittest.TestCase):
         r = subprocess.run([self.tool, os.path.join(self.tmp, "none"), os.path.join(self.tmp, "o")],
                            capture_output=True)
         self.assertEqual(r.returncode, 1)
+
+
+CARD_C = r"""
+#include <stdio.h>
+#include <string.h>
+#include "o2n/dump.h"
+#include "o2n/remove.h"
+int main(int argc, char **argv)
+{
+    char err[256] = "";
+    if (argc == 3 && strcmp(argv[1], "dump") == 0) {
+        O2nDump d;
+        if (o2n_dump_discover(argv[2], &d, err, sizeof(err)) != 0) {
+            fprintf(stderr, "%s\n", err);
+            return 1;
+        }
+        printf("%s\n", d.romfs);
+        return 0;
+    }
+    if (argc == 4 && strcmp(argv[1], "rm") == 0) {
+        static O2nRemovePlan plan;
+        if (o2n_remove_plan(argv[2], argv[3], NULL, O2N_RM_BIT(O2N_RM_ROMFS), &plan, err,
+                            sizeof(err)) != 0) {
+            fprintf(stderr, "%s\n", err);
+            return 1;
+        }
+        for (unsigned k = 0; k < plan.count; k++) {
+            printf("%s\n", plan.t[k].path);
+        }
+        return 0;
+    }
+    return 2;
+}
+"""
+
+
+class CardImageTest(unittest.TestCase):
+    """The image on the card with no romfs folder beside it: the dump's
+    RomFS is found (src/common/dump.c) and Game data removes the image
+    (src/common/remove.c)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp(prefix="o2n-romfs-card-")
+        src = os.path.join(cls.tmp, "card.c")
+        with open(src, "w") as f:
+            f.write(CARD_C)
+        cls.tool = os.path.join(cls.tmp, "card")
+        cc = os.environ.get("CC", "cc")
+        subprocess.run([cc, "-O2", "-Wall", "-Wextra", "-Werror", "-I", os.path.join(REPO, "include"),
+                        "-o", cls.tool, src] +
+                       [os.path.join(REPO, "src/common", n) for n in
+                        ("dump.c", "remove.c", "dlc.c", "util.c")], check=True)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp)
+
+    def run_tool(self, *args):
+        r = subprocess.run([self.tool] + list(args), capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout.splitlines()
+
+    def test_image_only(self):
+        root = os.path.join(self.tmp, "sd")
+        game = os.path.join(root, "games", "zelda")
+        for v in ("base", "updates/65536"):
+            os.makedirs(os.path.join(game, v, "exefs"))
+            for n in ("main", "main.npdm", "rtld"):
+                open(os.path.join(game, v, "exefs", n), "wb").close()
+        self.assertEqual(self.run_tool("dump", game), [""])
+        image = os.path.join(game, "updates", "65536", "romfs.o2n-image")
+        os.makedirs(image)
+        open(os.path.join(image, "0"), "wb").close()
+        self.assertEqual(self.run_tool("dump", game),
+                         [os.path.join(game, "updates", "65536", "romfs")])
+        self.assertEqual(self.run_tool("rm", root, "zelda"), [image])
+
 
 
 if __name__ == "__main__":

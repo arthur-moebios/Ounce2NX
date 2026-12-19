@@ -252,12 +252,13 @@ it; put the card in a card reader:
 | On the PC | On the SD card |
 |---|---|
 | `<work>/romfs.o2n-image/0`, `1`, ... | `/switch/ounce2nx/games/<folder>/updates/<version>/romfs.o2n-image/` |
-| (an empty folder) | `/switch/ounce2nx/games/<folder>/updates/<version>/romfs/` |
 
-The empty `romfs` folder is how the runtime finds the game's RomFS; the
-image beside it then goes before a pack and the folder's files. The log
-names it (`romfs image: <folder>, N parts, ...`). To go back, delete
-`romfs.o2n-image`. The image holds your game's data: do not share it.
+No `romfs` folder is needed beside it; if there is one (or a
+`romfs.o2n-pack`), the image goes before them. The log names it
+(`romfs image: <folder>, N parts, ...`). To go back, delete
+`romfs.o2n-image`; removing the game's data (the settings app's Remove,
+`sdftp.py rm-game`) deletes it too. The image holds your game's data: do
+not share it.
 
 ## Settings app
 
