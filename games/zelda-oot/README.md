@@ -13,12 +13,10 @@ with upstream Ounce2NX yet.
 ## What it needs
 
 Pull requests whose keys `profile.ini` sets (a key the runtime does not know
-stops the write):
+stops the write; `caller_priority` is in v0.1.6 already):
 
 | PR | Keys |
 |---|---|
-| #78 | `game_mode` |
-| #79 | `caller_priority` |
 | #81 | `tex_bind_convert` |
 | #82 | `gpu_compute_wait` |
 | #86 | `gpu_copy_barrier`, `gpu_copy_sync` |
@@ -100,8 +98,9 @@ Game options:
   dynamic resolution on, lowest 426x240. Softer, with GPU time left for what
   the profile leaves out.
 - Keep diagnostics off: with it on, the game stopped at boot.
-- `game_mode = handheld`: docked, the game's docked settings (fog volumes
-  five times larger) are too heavy for the Switch 1.
+- Keep Console mode on Handheld (the default since v0.1.6), also docked:
+  the game's docked settings (fog volumes five times larger) are too heavy
+  for the Switch 1.
 
 ## Left out for speed
 
