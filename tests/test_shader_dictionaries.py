@@ -51,6 +51,20 @@ class DictionaryTests(unittest.TestCase):
                 self.assertEqual(contents, [self.dictionary.dict_content])
                 self.assertEqual(extract.zstd_decompress(frame), message)
 
+    def test_dlc_archive_adds_its_dictionaries(self):
+        message = b'terrain texture material ' * 50
+        frame = extract._zstd.compress(message, zstd_dict=self.dictionary)
+        dlc = self.romfs / 'dlc'
+        (dlc / 'Pack').mkdir(parents=True)
+        (dlc / 'Pack/ZsDic.pack.zs').write_bytes(extract._zstd.compress(self.archive_bytes()))
+        self.assertEqual(extract.load_zstd_dictionaries(self.romfs), [])
+        contents = extract.load_zstd_dictionaries(self.romfs, dlc)
+        self.assertEqual(contents, [self.dictionary.dict_content])
+        self.assertEqual(extract.zstd_decompress(frame), message)
+        self.write_archive(self.archive_bytes())  # the same one in both: loaded once
+        self.assertEqual(extract.load_zstd_dictionaries(self.romfs, dlc),
+                         [self.dictionary.dict_content])
+
     def test_dictionary_free_frames_still_work(self):
         data = b'ordinary shader data' * 100
         self.assertEqual(extract.zstd_decompress(extract._zstd.compress(data)), data)
