@@ -10,7 +10,6 @@ games/<folder>/
 ├─ patches/*.ini      patches and option sets, read in name order
 ├─ asm/*.s            cave code, turned into patches/*.ini (optional)
 ├─ custom_shaders/    replacement shaders (optional)
-├─ shaders.ini        how the shader pack is built (optional)
 ├─ local.ini          your paths (git-ignored)
 └─ copied.json        what the desktop app copied (git-ignored)
 ```
@@ -149,22 +148,21 @@ scene_fxaa = @aa:fxaa on
 If the game also has an anti-aliasing pass of its own, patch it off in the
 same choice, so the two don't both run.
 
-## Shader pack settings
+## Mesh shaders
 
-`shaders.ini` in the profile folder holds what the game's shader pack needs
-beyond the defaults, so a plain `o2n_shbuild.py --profile` build makes the
-pack the game runs with. `name = value` lines; `#` starts a comment.
+```
+shader_mesh = on
+```
 
-- `mesh = on` builds the game's NVN2 task and mesh shaders
-  (`tools/shaders/o2n_mesh.py`). The Switch 1 GPU has no mesh stage: the
-  runtime runs them as compute shaders and draws what they write. Without
-  it (`off`, the default) the pack has none of them, and the game's mesh
-  draws do nothing. Use it for a game whose extraction's `summary.txt`
-  counts programs with a mesh shader.
-- `mesh = indexed-vs` (or `mesh = on indexed-vs`) also builds, for each
-  mesh shader of triangles, an indexed pass-through vertex shader, which
-  the runtime draws with when `game.ini` has `gpu_mesh_indexed = on` (see
-  below).
+builds the game's NVN2 task and mesh shaders (`tools/shaders/o2n_mesh.py`)
+into its shader pack. The Switch 1 GPU has no mesh stage: the runtime runs
+them as compute shaders and draws what they write. Without it (`off`, the
+default) the pack has none of them, and the game's mesh draws do nothing.
+Use it for a game whose extraction's `summary.txt` counts programs with a
+mesh shader. Like `shader_host` and `shader_image`, the line is read only
+by the shader pack build (`o2n_shbuild.py --profile`, and so the desktop
+app's Shader pack step), never written to `game.ini`; another value stops
+the build with the file and line.
 
 ## Mesh draws
 
