@@ -10,7 +10,6 @@ games/<folder>/
 ├─ patches/*.ini      patches and option sets, read in name order
 ├─ asm/*.s            cave code, turned into patches/*.ini (optional)
 ├─ custom_shaders/    replacement shaders (optional)
-├─ shaders.ini        how the shader pack is built (optional)
 ├─ local.ini          your paths (git-ignored)
 └─ copied.json        what the desktop app copied (git-ignored)
 ```
@@ -166,23 +165,21 @@ old behaviour:
 caller_priority = current
 ```
 
-## Shader pack settings
+## Shader pack keys
 
-`shaders.ini` in the profile folder holds what the game's shader pack needs
-beyond the defaults, so a plain `o2n_shbuild.py --profile` build makes the
-pack the game runs with. `name = value` lines; `#` starts a comment.
+Lines that only the shader pack build reads (`o2n_shbuild.py --profile`,
+and so the desktop app's Shader pack step), as it reads `shader_host` and
+`shader_image`; they are never written to `game.ini`. They hold what the
+game's pack needs beyond the defaults, so a plain build makes the pack the
+game runs with. A bad value stops the build with the file and line.
 
-- `gfx_scratch_max = 0xe000` is o2n_shbuild.py's `--gfx-scratch-max`. Use
-  it when the game stops at boot because the pack holds a few graphics
-  shaders with a large scratch need that the game never draws: the runtime
-  reserves scratch for the largest one before the game sizes its heap.
-- `maxregs = <file>` names a file in the profile folder with `<key>
-  <registers>` lines, as `--maxregs`: those shaders get fewer registers,
-  so more of them run at once.
+| Key | What it does |
+|---|---|
+| `shader_gfx_scratch_max = 0xe000` | as `--gfx-scratch-max`: the pack asks for at most that much scratch per warp for graphics shaders. Use it when the game stops at boot because the pack holds a few graphics shaders with a large scratch need that the game never draws: the runtime reserves scratch for the largest one before the game sizes its heap |
+| `shader_maxregs = <file>` | a file in the profile folder with `<key> <registers>` lines, as `--maxregs`: those shaders get fewer registers, so more of them run at once |
 
-The command line's options win over the file's. An unknown name stops the
-build with the file and line. The desktop app's Shader pack step reads the
-file too.
+The command line's `--gfx-scratch-max`, and a `--maxregs` cap of the same
+shader, win over these lines.
 
 ## Several updates
 

@@ -7,9 +7,7 @@ usage: o2n_shbuild.py --profile <profile> [options] <extract dir> <work dir>
                   failed.txt; a rerun continues where the last one stopped
 
 options:
-  --profile DIR   the game's profile (games/<folder>); its shaders.ini, if
-                  it has one, says how the game's pack is built (below).
-                  Each of its
+  --profile DIR   the game's profile (games/<folder>). Each of its
                   shader_swap lines names a replacement written for the game,
                   <profile folder>/custom_shaders/<replacement key>.glsl (a
                   version's versions/<version>/custom_shaders first); it is
@@ -45,7 +43,9 @@ options:
                   o2n_shpack.py's --gfx-scratch-max: the pack's headers ask
                   for at most N bytes of scratch per warp for graphics
                   shaders (e.g. 0xe000), and the runtime refuses the ones
-                  that need more. Default: what the largest one needs
+                  that need more. Default: the profile's
+                  shader_gfx_scratch_max line, else what the largest one
+                  needs
   --fix-pack      with --pack naming a pack that is there already, write
                   only the shaders that differ from it, to shaders.fix.pack
                   beside it, and leave its parts as they are (o2n_shpack.py
@@ -67,7 +67,9 @@ options:
                   that shader (O2N_UAM_MAXREG; what does not fit is spilled
                   to local memory, weighted to stay out of loops), so more
                   warps of it fit on an SM. Part of each result's memo, so a
-                  changed cap compiles again
+                  changed cap compiles again. The profile's shader_maxregs
+                  line names such a file in the profile folder; a --maxregs
+                  cap of the same shader wins
   --best-of-two   also build each shader a second way and keep the better
                   module (see "Second version"); off by default
   --one-version   build each shader one way only (the default)
@@ -130,13 +132,6 @@ not, while the first version compiled with it. b/pick/ holds the modules taken, 
 first version's in the pack; results.tsv names each and summary.txt counts
 them. Off by default: it costs a second translation of every shader and
 the compiles of those that differ, and it rarely finds a better one.
-
-The profile's shaders.ini (optional) holds what a game's pack needs beyond
-the defaults, so a plain build, and the GUI's Shader pack step, make the
-pack the game runs with. 'name = value' lines, '#' starts a comment:
-  gfx_scratch_max  as --gfx-scratch-max (which wins when both are given)
-  maxregs          a '<key> <n>' file in the profile folder, as --maxregs
-                   (whose caps come after it, so they win)
 """
 import collections
 import concurrent.futures as cf
@@ -618,13 +613,13 @@ class Opts:
         if self.profile and self.no_profile:
             die("--profile and --no-profile do not go together")
         self.swaps = profile_swaps(self.profile) if self.profile else {}
-        self.build = profile_build(self.profile) if self.profile else {}
-        if "maxregs" in self.build:  # the profile's caps, then --maxregs's over them
-            self.maxregs = dict(read_maxregs(self.build["maxregs"]), **self.maxregs)
-        if self.gfx_scratch_max is None:
-            self.gfx_scratch_max = self.build.get("gfx_scratch_max")
         prof_host, self.profile_images = (profile_shader_lines(self.profile) if self.profile
                                           else ({}, set()))
+        if self.profile:  # the command line wins over the profile's lines
+            scratch, caps = profile_pack_lines(self.profile)
+            self.maxregs = dict(caps, **self.maxregs)
+            if self.gfx_scratch_max is None:
+                self.gfx_scratch_max = scratch
         self.host_answers = {}
         if self.host:
             try:
@@ -647,41 +642,6 @@ class Opts:
         for path, what in ((self.uam, "uam"), (self.xlate, "the translator")):
             if not os.path.exists(path):
                 die("%s not found at %s (scripts/build-shader-tools.sh builds it)" % (what, path))
-
-
-BUILD_INI = "shaders.ini"  # a profile's own build settings (the docstring's "The profile's shaders.ini")
-
-
-def profile_build(path):
-    """The profile's shaders.ini as {name: value}, {} without the file."""
-    f = os.path.join(path, BUILD_INI)
-    conf = {}
-    if not os.path.isfile(f):
-        return conf
-    with open(f) as fh:
-        for n, line in enumerate(fh, 1):
-            line = line.split("#", 1)[0].strip()
-            if not line:
-                continue
-            name, eq, value = (x.strip() for x in line.partition("="))
-            if not eq or not value:
-                die("%s line %d: want 'name = value'" % (f, n))
-            if name == "gfx_scratch_max":
-                try:
-                    ok = int(value, 0) > 0
-                except ValueError:
-                    ok = False
-                if not ok:
-                    die("%s line %d: gfx_scratch_max wants a number of bytes per warp, such "
-                        "as 0xe000" % (f, n))
-            elif name == "maxregs":
-                value = os.path.abspath(os.path.join(path, value))
-                if not os.path.isfile(value):
-                    die("%s line %d: %s not found" % (f, n, value))
-            else:
-                die("%s line %d: unknown setting %s" % (f, n, name))
-            conf[name] = value
-    return conf
 
 
 SWAP = re.compile(r"(?:@(\S+) )?([0-9a-fA-F]{16}) ([0-9a-fA-F]{16})(?: .*)?")
@@ -754,6 +714,40 @@ def profile_shader_lines(path):
                     "'<key> <slot> 0x<NVN format> [<texel buffer>]'" % at)
             images.add(ln)
     return host, images
+
+
+def profile_pack_lines(path):
+    """The profile's shader_gfx_scratch_max (as --gfx-scratch-max, None
+    without one) and the caps of the file its shader_maxregs line names in
+    the profile folder ({key: registers}, as --maxregs). Stops at a bad
+    value, naming the profile's file and line."""
+    sys.path.insert(0, os.path.join(ROOT, "scripts"))
+    import o2n_profile
+    try:
+        lines = o2n_profile.lines(path)
+    except o2n_profile.ProfileError as e:
+        die(str(e))
+    folder = path if os.path.isdir(path) else os.path.dirname(path)
+    scratch, caps = None, {}
+    for at, line in lines:
+        k, v = line.split("=", 1)
+        k, v = k.strip(), " ".join(v.split(" #", 1)[0].split())
+        if k == "shader_gfx_scratch_max":
+            try:
+                ok = int(v, 0) > 0
+            except ValueError:
+                ok = False
+            if not ok:
+                die("%s: shader_gfx_scratch_max must be a number of bytes per warp, such as "
+                    "0xe000" % at)
+            scratch = v
+        elif k == "shader_maxregs":
+            f = os.path.join(folder, v)
+            if not v or not os.path.isfile(f):
+                die("%s: shader_maxregs must name a file in the profile folder (%s not found)"
+                    % (at, f))
+            caps.update(read_maxregs(f))
+    return scratch, caps
 
 
 def write_host(path, answers):

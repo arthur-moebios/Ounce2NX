@@ -101,7 +101,7 @@ this takes depend on the game. Keep the outputs outside the checkout.
        --pack <pack dir>/shaders.pack <extract dir> <work dir>
    ```
 
-   A profile's `shaders.ini` ([profile.md](profile.md#shader-pack-settings)) holds
+   A profile's shader pack keys ([profile.md](profile.md#shader-pack-keys)) hold
    what its pack needs beyond the defaults, so this one step, and the
    desktop app's Shader pack step, make the pack the game runs with.
 
