@@ -7,9 +7,7 @@ usage: o2n_shbuild.py --profile <profile> [options] <extract dir> <work dir>
                   failed.txt; a rerun continues where the last one stopped
 
 options:
-  --profile DIR   the game's profile (games/<folder>); its shaders.ini, if
-                  it has one, says how the game's pack is built (below).
-                  Each of its
+  --profile DIR   the game's profile (games/<folder>). Each of its
                   shader_swap lines names a replacement written for the game,
                   <profile folder>/custom_shaders/<replacement key>.glsl (a
                   version's versions/<version>/custom_shaders first); it is
@@ -126,22 +124,17 @@ first version's in the pack; results.tsv names each and summary.txt counts
 them. Off by default: it costs a second translation of every shader and
 the compiles of those that differ, and it rarely finds a better one.
 
-The profile's shaders.ini (optional) holds what a game's pack needs beyond
-the defaults, so a plain build, and the GUI's Shader pack step, make the
-pack the game runs with. 'name = value' lines, '#' starts a comment:
-  mesh             'on' builds the extraction's task and mesh shaders (NVN2
-                   stages the Switch 1 GPU lacks, which the runtime runs as
-                   compute shaders: tools/shaders/o2n_mesh.py); 'off', the
-                   default, leaves them out, and the pack is as before.
-                   Words after 'on' (or in its place) add o2n_meshbuild.py
-                   switches: 'indexed-vs' (--indexed-vs) also builds the
-                   indexed vertex shaders the runtime's gpu_mesh_indexed
-                   draws with
-
-Task and mesh shaders (stages ts and ms of the extraction) are never in the
-other shaders' build. With mesh = on, their translator jobs (o2n_mesh.py)
-go to <work dir>/mesh/in, their GLSL to mesh/glsl, and o2n_meshbuild.py's
-modules to mesh/out, which go into the pack ahead of the other shaders.
+Task and mesh shaders (stages ts and ms of the extraction) are NVN2 stages
+the Switch 1 GPU lacks; the runtime runs them as compute shaders
+(tools/shaders/o2n_mesh.py). They are never in the other shaders' build,
+and only built when the profile says so: its line shader_mesh = on (read
+like shader_host; off, the default, leaves them out, and the pack is as
+before; another value stops the build). shader_mesh = indexed-vs builds
+them too, with o2n_meshbuild.py's --indexed-vs: also the indexed vertex
+shaders the runtime's gpu_mesh_indexed draws with. Then their translator jobs
+(o2n_mesh.py) go to <work dir>/mesh/in, their GLSL to mesh/glsl, and
+o2n_meshbuild.py's modules to mesh/out, which go into the pack ahead of
+the other shaders.
 With --keys, only the listed ones. A rerun with the same tools, host
 answers and shaders keeps mesh/out.
 """
@@ -616,7 +609,7 @@ class Opts:
         if self.profile and self.no_profile:
             die("--profile and --no-profile do not go together")
         self.swaps = profile_swaps(self.profile) if self.profile else {}
-        self.build = profile_build(self.profile) if self.profile else {}
+        self.mesh = profile_mesh(self.profile) if self.profile else "off"
         prof_host, self.profile_images = (profile_shader_lines(self.profile) if self.profile
                                           else ({}, set()))
         self.host_answers = {}
@@ -641,34 +634,6 @@ class Opts:
         for path, what in ((self.uam, "uam"), (self.xlate, "the translator")):
             if not os.path.exists(path):
                 die("%s not found at %s (scripts/build-shader-tools.sh builds it)" % (what, path))
-
-
-BUILD_INI = "shaders.ini"  # a profile's own build settings (the docstring's "The profile's shaders.ini")
-
-
-def profile_build(path):
-    """The profile's shaders.ini as {name: value}, {} without the file."""
-    f = os.path.join(path, BUILD_INI)
-    conf = {}
-    if not os.path.isfile(f):
-        return conf
-    with open(f) as fh:
-        for n, line in enumerate(fh, 1):
-            line = line.split("#", 1)[0].strip()
-            if not line:
-                continue
-            name, eq, value = (x.strip() for x in line.partition("="))
-            if not eq or not value:
-                die("%s line %d: want 'name = value'" % (f, n))
-            if name == "mesh":
-                words = value.split()
-                if words != ["off"] and any(w not in ("on",) + MESH_SWITCHES for w in words):
-                    die("%s line %d: mesh wants off, or on and/or some of: %s" % (
-                        f, n, " ".join(MESH_SWITCHES)))
-            else:
-                die("%s line %d: unknown setting %s" % (f, n, name))
-            conf[name] = value
-    return conf
 
 
 SWAP = re.compile(r"(?:@(\S+) )?([0-9a-fA-F]{16}) ([0-9a-fA-F]{16})(?: .*)?")
@@ -819,7 +784,6 @@ def build_swaps(opts, jobs, comp, fails):
 
 # --- jobs --------------------------------------------------------------------------
 
-MESH_SWITCHES = ("indexed-vs",)  # shaders.ini mesh words: o2n_meshbuild.py's --<word>
 MESH_STAGES = ("ts", "ms")  # task and mesh shaders: tools/shaders/o2n_mesh.py and o2n_meshbuild.py build them
 
 
@@ -1761,6 +1725,30 @@ def norm(msg):
     return re.sub(r"'[^']*'", "'X'", msg)[:160]
 
 
+# The profile's shader_mesh values; off is the default. indexed-vs: on, with
+# o2n_meshbuild.py's --indexed-vs.
+MESH_MODES = ("off", "on", "indexed-vs")
+
+
+def profile_mesh(path):
+    """The profile's shader_mesh value (MESH_MODES), "off" without the line.
+    Stops at another value, naming the profile's file and line."""
+    sys.path.insert(0, os.path.join(ROOT, "scripts"))
+    import o2n_profile
+    try:
+        lines = o2n_profile.lines(path)
+    except o2n_profile.ProfileError as e:
+        die(str(e))
+    mode = "off"
+    for at, line in lines:
+        k, v = line.split("=", 1)
+        if k.strip() == "shader_mesh":
+            mode = " ".join(v.split(" #", 1)[0].split())
+            if mode not in MESH_MODES:
+                die("%s: shader_mesh must be %s" % (at, " | ".join(MESH_MODES)))
+    return mode
+
+
 def mesh_rows(d):
     """The extraction's task and mesh shaders: (key, stage, part, offset, control length, code length)."""
     rows = []
@@ -1774,11 +1762,10 @@ def mesh_rows(d):
 
 def mesh_build(opts):
     """The task and mesh shaders (see the docstring): <work dir>/mesh/out, or
-    None when they are not built (mesh = off, the default) or there are none."""
-    words = opts.build.get("mesh", "off").split()
-    if words == ["off"]:
+    None when they are not built (shader_mesh = off, the default) or there are none."""
+    if opts.mesh == "off":
         return None
-    args = ["--" + w for w in words if w in MESH_SWITCHES]
+    args = ["--indexed-vs"] if opts.mesh == "indexed-vs" else []
     rows = mesh_rows(opts.extract)
     if opts.keys:
         want = set()
