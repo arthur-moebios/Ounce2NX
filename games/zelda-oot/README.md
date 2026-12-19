@@ -40,7 +40,6 @@ stops the write; `caller_priority` is in v0.1.6 already):
 | #150 | `gpu_skip` for mesh draws |
 | #151 | `gpu_skip_shadow` |
 | #124 | `gpu_event_equal_wait` |
-| #132 | `gpu_standin_early` |
 | #134 | `gpu_event_wake` |
 | #135 | `reclaim_section_wait` |
 | #137 | `gpu_vpool_zero_drop` |
@@ -53,9 +52,9 @@ For the RomFS: #161 (`tools/romfs-prep`, reads `romfs.ini`) and, optionally, #16
 
 To build the shader pack:
 
-- #152 and #153: `shaders.ini` (`gfx_scratch_max`, `maxregs`); #111 and #145
-  its `mesh` line. The two parsers of `shaders.ini` have to be merged when
-  both land.
+- #152 and #153: `profile.ini`'s `shader_gfx_scratch_max` and
+  `shader_maxregs` lines; #111 and #145: its `shader_mesh = indexed-vs`.
+  Like v0.1.6's `shader_host`, only the pack build reads them.
 - #154: the zstd dictionaries of the game's RomFS shader archives.
 - #155: the game's main is ZBIC-compressed (NSO flags 0xff).
 - #156 and #157: the translator builds the game's upscaler networks.
@@ -150,7 +149,8 @@ does not:
    memory sooner.
 3. The shader pack: the full extraction and build with
    `o2n_shbuild.py --profile games/zelda-oot` (or the desktop app's Shader
-   pack step), which reads `shaders.ini` (and `xlate-host.json` with #166).
+   pack step), which reads `profile.ini`'s `shader_*` lines (and
+   `xlate-host.json` with #166).
    With #165, build `shaders.prekey` with `o2n_shprekey.py` next to the pack.
 4. The fix pack, from the shaders the console dumps while the game runs. A
    dump of the game alone cannot make it.
@@ -165,8 +165,8 @@ packs you build: they hold game data.
 - `patches/`: patches for this update only, and the settings' rows, each with
   a comment
 - `asm/`: the source of patches/80-object-detail.ini (`scripts/o2n_cave.py`)
-- [shaders.ini](shaders.ini) and `ps-maxregs.txt`: how the shader pack is
-  built
+- `ps-maxregs.txt`: register caps for the shader pack build
+  (`profile.ini`'s `shader_maxregs`)
 - [xlate-host.json](xlate-host.json): translator host answers (`QueryHostRawWindow`, #166)
 - [romfs.ini](romfs.ini): the RomFS steps and texture rules (`tools/romfs-prep`, #161)
 

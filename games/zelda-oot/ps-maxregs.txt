@@ -1,4 +1,4 @@
-# The pixel shaders that get at most so many registers (tools/shaders/o2n_shbuild.py, shaders.ini maxregs):
+# The pixel shaders that get at most so many registers (tools/shaders/o2n_shbuild.py, profile.ini shader_maxregs):
 # the dearest of the colour pass that used more than 102. Fewer registers let more groups of 32 threads
 # wait on memory at once (128: four a partition, 102: five; what does not fit goes to local memory).
 19f99e925937b038 102
