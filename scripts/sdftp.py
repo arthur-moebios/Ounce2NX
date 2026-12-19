@@ -1091,6 +1091,18 @@ def read_section_wait(path):
     return v
 
 
+def read_vpool_zero_drop(path):
+    """The profile's 'gpu_vpool_zero_drop = off|on' value, or None."""
+    lines = read_key_lines(path, "gpu_vpool_zero_drop")
+    if not lines:
+        return None
+    at, v = lines[-1]
+    v = v.strip()
+    if v not in ("off", "on"):
+        die("%s: gpu_vpool_zero_drop must be on or off" % at)
+    return v
+
+
 def read_cached_pools(path):
     """The profile's 'gpu_cached_pools = uncached|cached' value, or None."""
     lines = read_key_lines(path, "gpu_cached_pools")
@@ -2514,6 +2526,11 @@ def ini_text(profile, exefs=None):
         info += "# Whether a reclaim pause waits for a thread to leave an SDK section (o2n/config.h).\n"
         info += "reclaim_section_wait = %s\n" % sw
         print("game.ini: reclaim_section_wait = %s" % sw)
+    zd = read_vpool_zero_drop(profile)
+    if zd:
+        info += "# Whether all-zero pages of a virtual pool's physical pool are given back (o2n/config.h).\n"
+        info += "gpu_vpool_zero_drop = %s\n" % zd
+        print("game.ini: gpu_vpool_zero_drop = %s" % zd)
     up = read_uncached_pools(profile)
     if up:
         info += "# How the GPU maps the game's GPU-uncached memory pools (docs/profile.md).\n"

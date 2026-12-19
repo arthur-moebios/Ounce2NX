@@ -1802,6 +1802,10 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
         FAIL("%s line %u: reclaim_section_wait must be on or off", O2N_GAME_INFO_NAME,
              gi->section_wait_bad_line);
     }
+    if (gi->vpool_zero_drop_bad_line) {
+        FAIL("%s line %u: gpu_vpool_zero_drop must be on or off", O2N_GAME_INFO_NAME,
+             gi->vpool_zero_drop_bad_line);
+    }
     if (gi->uncached_pools_bad_line) {
         FAIL("%s line %u: gpu_uncached_pools must be uncached or cached", O2N_GAME_INFO_NAME,
              gi->uncached_pools_bad_line);
@@ -2890,6 +2894,11 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
                  gi->buffer_headroom_mib);
     }
     o2n_nvn_set_map_quick(gi->map_quick);
+    o2n_nvn_set_vpool_zero_drop(gi->vpool_zero_drop != 0);
+    if (gi->vpool_zero_drop) {
+        O2N_INFO("memory: all-zero chunks of a CPU-written physical pool are given back before "
+                 "a virtual pool's pages over them are mapped (gpu_vpool_zero_drop)");
+    }
     if (gi->map_quick) {
         O2N_INFO("memory: a small GPU map that fits above 4 MiB free is made at once instead of "
                  "waiting for the headroom (gpu_map_quick)");
