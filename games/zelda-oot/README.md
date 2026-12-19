@@ -61,8 +61,8 @@ To build the shader pack:
 - #158: the anti-aliasing (SMAA) compute shaders.
 - #165 (`shaders.prekey`): optional prekey table (`tools/shaders/o2n_shprekey.py`)
   that keys ~13,112 BNSH shaders at boot and frees ~258 MiB of shader code.
-- #166 (`xlate-host.json`): translates raw global memory through the fork's
-  per-pool raw-address table (`o2nGlobal*`) instead of v0.1.5's raw windows.
+- #166: translates raw global memory through the fork's per-pool
+  raw-address table (`o2nGlobal*`) instead of v0.1.5's raw windows.
 - #141 (`shader_dumps`): the console writes the shaders the pack lacks, for
   the fix pack below.
 
@@ -143,14 +143,13 @@ does not:
    <dump>/updates/<version>/romfs <work> <work>/romfs.o2n-pack`, then copy
    `romfs.o2n-pack` to `updates/<version>/` on the card
    ([docs/romfs-prep.md](../../docs/romfs-prep.md)). With #162, a RomFS image
-   (`build/host/o2n_romfs_image <work>/romfs <work>/romfs.o2n-image`, plus an
-   empty `romfs` folder) saves about 30 MiB more, as the fork runs it.
+   (`build/host/o2n_romfs_image <work>/romfs <work>/romfs.o2n-image`) saves
+   about 30 MiB more, as the fork runs it.
    `sdftp.py push-romfs` alone packs the unchanged files: the game runs out of
    memory sooner.
 3. The shader pack: the full extraction and build with
    `o2n_shbuild.py --profile games/zelda-oot` (or the desktop app's Shader
-   pack step), which reads `profile.ini`'s `shader_*` lines (and
-   `xlate-host.json` with #166).
+   pack step), which reads `profile.ini`'s `shader_*` lines.
    With #165, build `shaders.prekey` with `o2n_shprekey.py` next to the pack.
 4. The fix pack, from the shaders the console dumps while the game runs. A
    dump of the game alone cannot make it.
@@ -167,7 +166,6 @@ packs you build: they hold game data.
 - `asm/`: the source of patches/80-object-detail.ini (`scripts/o2n_cave.py`)
 - `ps-maxregs.txt`: register caps for the shader pack build
   (`profile.ini`'s `shader_maxregs`)
-- [xlate-host.json](xlate-host.json): translator host answers (`QueryHostRawWindow`, #166)
 - [romfs.ini](romfs.ini): the RomFS steps and texture rules (`tools/romfs-prep`, #161)
 
 ## Credits
