@@ -1067,6 +1067,18 @@ def read_readback_cached(path):
     return v
 
 
+def read_event_wake(path):
+    """The profile's 'gpu_event_wake = off|on' value, or None."""
+    lines = read_key_lines(path, "gpu_event_wake")
+    if not lines:
+        return None
+    at, v = lines[-1]
+    v = v.strip()
+    if v not in ("off", "on"):
+        die("%s: gpu_event_wake must be on or off" % at)
+    return v
+
+
 def read_cached_pools(path):
     """The profile's 'gpu_cached_pools = uncached|cached' value, or None."""
     lines = read_key_lines(path, "gpu_cached_pools")
@@ -2480,6 +2492,11 @@ def ini_text(profile, exefs=None):
         info += "# Whether a picture the game reads back is cached for the CPU (o2n/config.h).\n"
         info += "gpu_readback_cached = %s\n" % rb
         print("game.ini: gpu_readback_cached = %s" % rb)
+    ew = read_event_wake(profile)
+    if ew:
+        info += "# Whether a short sleep after an NVN event read ends when it changes (o2n/config.h).\n"
+        info += "gpu_event_wake = %s\n" % ew
+        print("game.ini: gpu_event_wake = %s" % ew)
     up = read_uncached_pools(profile)
     if up:
         info += "# How the GPU maps the game's GPU-uncached memory pools (docs/profile.md).\n"

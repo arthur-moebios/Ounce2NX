@@ -1794,6 +1794,10 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
         FAIL("%s line %u: gpu_readback_cached must be on or off", O2N_GAME_INFO_NAME,
              gi->readback_cached_bad_line);
     }
+    if (gi->event_wake_bad_line) {
+        FAIL("%s line %u: gpu_event_wake must be on or off", O2N_GAME_INFO_NAME,
+             gi->event_wake_bad_line);
+    }
     if (gi->uncached_pools_bad_line) {
         FAIL("%s line %u: gpu_uncached_pools must be uncached or cached", O2N_GAME_INFO_NAME,
              gi->uncached_pools_bad_line);
@@ -2854,6 +2858,12 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
     if (gi->readback_cached) {
         O2N_INFO("%s: a picture the game copies into a CPU-cached pool of its own is cached for "
                  "the CPU once the GPU is done with it (gpu_readback_cached on)",
+                 O2N_GAME_INFO_NAME);
+    }
+    o2n_gate_set_event_wake(gi->event_wake != 0);
+    if (gi->event_wake) {
+        O2N_INFO("%s: a short sleep of the presenting thread right after it read an NVN event "
+                 "ends once the event changes (gpu_event_wake on)",
                  O2N_GAME_INFO_NAME);
     }
     o2n_nvn_set_uncached_pools(gi->uncached_pools);
