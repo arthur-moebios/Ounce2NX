@@ -451,6 +451,29 @@ workgroups. That pays off in a game whose mesh draws are mostly under
 conditions. Without `gpu_mesh_task_args` it does nothing (the boot log
 says so).
 
+```
+gpu_mesh_batch = on
+gpu_mesh_batch_tasks = 0123456789abcdef fedcba9876543210
+```
+
+Alone, each mesh draw's compute steps run one after the other, with the
+GPU idle between them. With `gpu_mesh_batch = on`, the steps of the mesh
+draws of a stretch of a pass run together, ahead of that stretch's draws,
+so a pass with many small mesh draws keeps the GPU busy. A batch ends at
+anything that may change what its compute work reads (a barrier, a copy, a
+dispatch, new render targets, a draw whose shaders write memory). Task-fed
+mesh draws go in batches only with `gpu_mesh_task_args = on`; indirect mesh
+draws always run alone. The frame pacing lines count the batches and what
+ended them.
+
+`gpu_mesh_batch_tasks` lists task shaders (16-digit keys, up to 32, over as
+many lines as needed) that launch at most one mesh workgroup for each of
+their threads. A batch keeps room for that many mesh workgroups of theirs;
+another task shader's draw takes half the mesh output ring, so a batch
+holds two at most. List only shaders you know to keep to that: what a
+listed one launches past the room is left out. The keys above are
+placeholders.
+
 ## Thread priorities after a graphics wait
 
 Over a long session, a game's background threads could end up with a higher

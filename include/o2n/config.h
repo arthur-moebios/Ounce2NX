@@ -1407,6 +1407,22 @@ typedef struct {
        invalid line sets mesh_cond_bad_line; the boot refuses. */
     uint32_t mesh_cond;
     uint32_t mesh_cond_bad_line;
+    /* gpu_mesh_batch = off | on (off: each mesh draw's compute steps run one
+       after the other, with a wait for idle between them). on: the task and
+       mesh workgroups of a stretch of direct mesh draws run together, ahead
+       of the stretch's draws (nvn_dk.c mb_*); task-fed ones need
+       gpu_mesh_task_args, and indirect ones run alone.
+       gpu_mesh_batch_tasks = <key> ... (more lines add to it): the task
+       shaders that launch at most one mesh workgroup for each of their
+       threads, by 16-digit key, O2N_MESH_BATCH_TASKS_MAX at most: a batch
+       keeps ring room for that many only, where another task-fed draw takes
+       half the ring. An invalid line sets mesh_batch_bad_line; the boot
+       refuses. */
+#define O2N_MESH_BATCH_TASKS_MAX 32u
+    uint32_t mesh_batch;
+    uint32_t mesh_batch_ntasks;
+    uint64_t mesh_batch_tasks[O2N_MESH_BATCH_TASKS_MAX];
+    uint32_t mesh_batch_bad_line;
 } O2nGameInfo;
 
 /* False if the file is missing or has no valid title_id. */

@@ -1996,6 +1996,11 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
         FAIL("%s line %u: gpu_mesh_cond must be on or off", O2N_GAME_INFO_NAME,
              gi->mesh_cond_bad_line);
     }
+    if (gi->mesh_batch_bad_line) {
+        FAIL("%s line %u: gpu_mesh_batch must be on or off, gpu_mesh_batch_tasks 16-digit "
+             "shader keys (%u in all)",
+             O2N_GAME_INFO_NAME, gi->mesh_batch_bad_line, O2N_MESH_BATCH_TASKS_MAX);
+    }
     if (gi->skip_bad_line) {
         FAIL("%s line %u: gpu_skip takes 16-digit shader keys (64 in all)", O2N_GAME_INFO_NAME,
              gi->skip_bad_line);
@@ -3220,6 +3225,13 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
     } else if (gi->mesh_cond) {
         O2N_ERR("%s: gpu_mesh_cond needs gpu_mesh_task_args, which is off: it does nothing",
                 O2N_GAME_INFO_NAME);
+    }
+    o2n_nvn_set_mesh_batch(gi->mesh_batch != 0, gi->mesh_batch_tasks, gi->mesh_batch_ntasks);
+    if (gi->mesh_batch) {
+        O2N_INFO("%s: mesh draws' tasks and mesh workgroups run in batches (gpu_mesh_batch on; %u "
+                 "task shaders in gpu_mesh_batch_tasks)%s",
+                 O2N_GAME_INFO_NAME, gi->mesh_batch_ntasks,
+                 gi->mesh_task_args ? "" : "; task-fed ones run alone without gpu_mesh_task_args");
     }
     if (gi->skip_n) {
         o2n_nvn_set_skip(gi->skip, gi->skip_n);
