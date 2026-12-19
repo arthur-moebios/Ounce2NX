@@ -47,6 +47,7 @@ stops the write; `caller_priority` is in v0.1.6 already):
 | #139 | `gpu_map_vpool_headroom_mib` |
 | #140 | `cpu_boost_mode` |
 | #160 | `gpu_upscale_standin` (+ `_shaders`) |
+| #183 | `runtime_threads = lean` |
 
 For the movies: #54 (P4rfa1t; no key). The game uses the later SDK's
 `nn::codec` forms, and without #54 the runtime installs no decoder hooks.
@@ -59,7 +60,8 @@ For the RomFS: #161 (`tools/romfs-prep`, reads `romfs.ini`) and, optionally, #16
 To build the shader pack:
 
 - #152 and #153: `profile.ini`'s `shader_gfx_scratch_max` and
-  `shader_maxregs` lines; #111 and #145: its `shader_mesh = indexed-vs`.
+  `shader_maxregs` lines; #111 and #145: its `shader_mesh = indexed-vs`;
+  #184: `shader_mesh_direct = on`.
   Like v0.1.6's `shader_host`, only the pack build reads them.
 - #154: the zstd dictionaries of the game's RomFS shader archives.
 - #155: the game's main is ZBIC-compressed (NSO flags 0xff).
