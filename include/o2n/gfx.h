@@ -334,6 +334,9 @@ void o2n_nvn_set_tiled_cache(uint32_t mode);
    flushes are converted when a command binds them. Boot, before the game. */
 void o2n_nvn_raw_on(bool on);
 
+/* gpu_compute_wait (o2n/config.h, O2N_COMPUTE_WAIT_*). Boot, before the
+   game. */
+void o2n_nvn_set_compute_wait(uint32_t mode);
 /* gpu_cached_pools (o2n/config.h, O2N_CACHED_POOLS_*). Boot, before the game. */
 void o2n_nvn_set_cached_pools(uint32_t mode);
 /* gpu_uncached_pools (o2n/config.h, O2N_CACHED_POOLS_*). Boot, before the game. */
