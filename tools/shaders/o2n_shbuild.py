@@ -43,7 +43,9 @@ options:
                   o2n_shpack.py's --gfx-scratch-max: the pack's headers ask
                   for at most N bytes of scratch per warp for graphics
                   shaders (e.g. 0xe000), and the runtime refuses the ones
-                  that need more. Default: what the largest one needs
+                  that need more. Default: the profile's
+                  shader_gfx_scratch_max line, else what the largest one
+                  needs
   --fix-pack      with --pack naming a pack that is there already, write
                   only the shaders that differ from it, to shaders.fix.pack
                   beside it, and leave its parts as they are (o2n_shpack.py
@@ -65,7 +67,9 @@ options:
                   that shader (O2N_UAM_MAXREG; what does not fit is spilled
                   to local memory, weighted to stay out of loops), so more
                   warps of it fit on an SM. Part of each result's memo, so a
-                  changed cap compiles again
+                  changed cap compiles again. The profile's shader_maxregs
+                  line names such a file in the profile folder; a --maxregs
+                  cap of the same shader wins
   --best-of-two   also build each shader a second way and keep the better
                   module (see "Second version"); off by default
   --one-version   build each shader one way only (the default)
@@ -627,6 +631,11 @@ class Opts:
         self.mesh = profile_mesh(self.profile) if self.profile else "off"
         prof_host, self.profile_images = (profile_shader_lines(self.profile) if self.profile
                                           else ({}, set()))
+        if self.profile:  # the command line wins over the profile's lines
+            scratch, caps = profile_pack_lines(self.profile)
+            self.maxregs = dict(caps, **self.maxregs)
+            if self.gfx_scratch_max is None:
+                self.gfx_scratch_max = scratch
         self.host_answers = {}
         if self.host:
             try:
@@ -721,6 +730,40 @@ def profile_shader_lines(path):
                     "'<key> <slot> 0x<NVN format> [<texel buffer>]'" % at)
             images.add(ln)
     return host, images
+
+
+def profile_pack_lines(path):
+    """The profile's shader_gfx_scratch_max (as --gfx-scratch-max, None
+    without one) and the caps of the file its shader_maxregs line names in
+    the profile folder ({key: registers}, as --maxregs). Stops at a bad
+    value, naming the profile's file and line."""
+    sys.path.insert(0, os.path.join(ROOT, "scripts"))
+    import o2n_profile
+    try:
+        lines = o2n_profile.lines(path)
+    except o2n_profile.ProfileError as e:
+        die(str(e))
+    folder = path if os.path.isdir(path) else os.path.dirname(path)
+    scratch, caps = None, {}
+    for at, line in lines:
+        k, v = line.split("=", 1)
+        k, v = k.strip(), " ".join(v.split(" #", 1)[0].split())
+        if k == "shader_gfx_scratch_max":
+            try:
+                ok = int(v, 0) > 0
+            except ValueError:
+                ok = False
+            if not ok:
+                die("%s: shader_gfx_scratch_max must be a number of bytes per warp, such as "
+                    "0xe000" % at)
+            scratch = v
+        elif k == "shader_maxregs":
+            f = os.path.join(folder, v)
+            if not v or not os.path.isfile(f):
+                die("%s: shader_maxregs must name a file in the profile folder (%s not found)"
+                    % (at, f))
+            caps.update(read_maxregs(f))
+    return scratch, caps
 
 
 def write_host(path, answers):
