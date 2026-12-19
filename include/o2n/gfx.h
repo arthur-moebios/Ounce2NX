@@ -355,6 +355,9 @@ void o2n_nvn_set_uncached_pools(uint32_t mode);
 void o2n_nvn_set_map_headroom(uint32_t mib);
 /* gpu_pool_parts (o2n/config.h): MiB, 0 for none. Boot, before the game. */
 void o2n_nvn_set_pool_parts(uint32_t mib);
+/* gpu_map_buffer_headroom_mib (o2n/config.h): MiB, 0 for off. Boot, before
+   the game. */
+void o2n_nvn_set_buffer_headroom(uint32_t mib);
 /* gpu_map_quick (o2n/gpumap.h): small GPU maps that fit above the 4 MiB
    floor are made at once instead of waiting for the headroom. */
 void o2n_nvn_set_map_quick(bool on);
