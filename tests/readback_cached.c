@@ -1,6 +1,8 @@
 /* gpu_readback_cached (nvn.c, the readbacks) against pools, queues and pages
    that keep count. tests/test_readback_cached.py cuts the readback code out of
-   src/runtime/nvn.c into readback.inc. */
+   src/runtime/nvn.c into readback.inc, and the lookup of a GPU address's CPU
+   bytes it uses (o2n_nvn_gpu_to_cpu_any, also through the partial blocks of a
+   pool mapped in parts) into lookup.inc. */
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -18,11 +20,18 @@ typedef uint32_t Result;
 #define NVN_POOL_VIRTUAL 0x200u
 #define NVN_POOL_SHADER_CODE 0x40u
 #define POOLS 32u
+typedef struct NvnRange {
+    uint64_t lo, hi, gpu;
+} NvnRange;
 typedef struct {
     uint32_t used, flags;
     uint8_t *cpu;
     uint64_t size;
+    uint64_t gpu;
+    uint32_t state; /* 1: a block over the whole pool */
     uint32_t serial, alias;
+    NvnRange **win; /* partial blocks, by window */
+    uint32_t nwin;
 } NvnPoolHost;
 static struct {
     NvnPoolHost pools[POOLS];
@@ -108,14 +117,20 @@ static void post_unlock(uint32_t *l)
 {
     --*l;
 }
-/* GPU address: pool << 32 | offset. */
-static const uint8_t *o2n_nvn_gpu_to_cpu(uint64_t gpu, uint64_t size)
+/* GPU address of a whole-pool block: pool << 32 | offset; of a partial block
+   (part()): (PARTS + pool) << 32 | its offset. The index of GPU blocks knows
+   both, unless index_blind (then the pools are walked). */
+#define PARTS 0x100u
+static bool index_blind;
+static int o2n_nvn_gpu_pool(uint64_t gpu)
 {
-    const uint32_t i = (uint32_t)(gpu >> 32);
-    return i < POOLS && (uint32_t)gpu + size <= g_nvn.pools[i].size
-               ? g_nvn.pools[i].cpu + (uint32_t)gpu
-               : NULL;
+    const uint32_t i = (uint32_t)(gpu >> 32) % PARTS;
+    if (index_blind) {
+        return -1;
+    }
+    return (gpu >> 32) < 2 * PARTS && i < POOLS && g_nvn.pools[i].used ? (int)i + 1 : 0;
 }
+#include "lookup.inc"
 #include "readback.inc"
 
 static uint32_t failed;
@@ -134,10 +149,31 @@ static uint64_t pool(uint32_t i, uint64_t size, uint32_t flags)
     h->flags = flags;
     h->cpu = mem[i];
     h->size = size;
+    h->gpu = (uint64_t)i << 32;
+    h->state = 1;
+    h->win = NULL;
+    h->nwin = 0;
     h->serial++;
     uncached[i] = true; /* its GPU memory block */
     flushes[i] = flushed_uncached[i] = 0;
     return (uint64_t)i << 32;
+}
+/* Pool i mapped in parts (gpu_pool_parts): no whole block, a partial block
+   over [lo, hi) in window 1 of 4, at its own GPU address. */
+static NvnRange part_block;
+static NvnRange *part_win[4];
+static uint64_t part(uint32_t i, uint64_t size, uint32_t flags, uint64_t lo, uint64_t hi)
+{
+    pool(i, size, flags);
+    NvnPoolHost *h = &g_nvn.pools[i];
+    h->state = 0;
+    h->gpu = 0;
+    part_block = (NvnRange){.lo = lo, .hi = hi, .gpu = (uint64_t)(PARTS + i) << 32 | 0x10000};
+    memset(part_win, 0, sizeof(part_win));
+    part_win[1] = &part_block;
+    h->win = part_win;
+    h->nwin = 4;
+    return part_block.gpu;
 }
 static void gone(uint32_t i)
 {
@@ -266,6 +302,31 @@ int main(void)
     rb_recorded(pool(6, sz, fl) + 0x100000, n);
     rb_recorded(0x7700000000ull, n);
     CHECK(g_rb_live == 0);
+
+    /* A pool mapped in parts: the copy in its partial block is followed, by
+       the index of GPU blocks or by a walk over the pools. Not one past the
+       block's end, or with the block past the pool's end. */
+    for (int blind = 0; blind < 2; blind++) {
+        index_blind = blind;
+        a = part(25, sz, fl, 0x10000, sz);
+        CHECK(o2n_nvn_gpu_to_cpu_any(a + 0x1000, 16) == mem[25] + 0x11000);
+        rb_recorded(a, n);
+        CHECK(g_rb_live == 1);
+        rb_submitted(1);
+        rb_finished(1);
+        CHECK(!uncached[25]);
+        gone(25);
+        CHECK(g_rb_live == 0);
+        a = part(25, sz, fl, 0x10000, sz);
+        CHECK(!o2n_nvn_gpu_to_cpu_any(a, sz - 0x10000 + 1));
+        rb_recorded(a + 0x100000, n);
+        part_block.hi = sz + 0x10000;
+        CHECK(!o2n_nvn_gpu_to_cpu_any(a, sz));
+        CHECK(g_rb_live == 0);
+        gone(25);
+    }
+    index_blind = false;
+    CHECK(!o2n_nvn_gpu_to_cpu_any(0x7700000000ull, 16));
 
     /* The kernel refuses: told once, the pool stays as it is. */
     refuse = 1;

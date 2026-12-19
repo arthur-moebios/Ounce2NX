@@ -1038,6 +1038,39 @@ const uint8_t *o2n_nvn_gpu_to_cpu(uint64_t gpu, uint64_t size)
     return 0;
 }
 
+/* As o2n_nvn_gpu_to_cpu, also in pools mapped in parts (gpu_pool_parts): the
+   partial block over a window of the pool that holds [gpu, gpu + size). The
+   index of GPU blocks names the pool, so only its windows are looked at;
+   when the index cannot tell, every pool's. */
+const uint8_t *o2n_nvn_gpu_to_cpu_any(uint64_t gpu, uint64_t size)
+{
+    int slot = o2n_nvn_gpu_pool(gpu);
+    if (!slot) {
+        return NULL;
+    }
+    const uint32_t first = slot > 0 ? (uint32_t)slot - 1 : 0;
+    const uint32_t ptop = slot > 0 ? (uint32_t)slot : nvn_pools_top();
+    for (uint32_t i = first; i < ptop; i++) {
+        NvnPoolHost *h = &g_nvn.pools[i];
+        if (!__atomic_load_n(&h->used, __ATOMIC_ACQUIRE) || !h->cpu) {
+            continue;
+        }
+        if (__atomic_load_n(&h->state, __ATOMIC_ACQUIRE) == 1 && gpu >= h->gpu &&
+            gpu - h->gpu + size <= h->size) {
+            return h->cpu + (gpu - h->gpu);
+        }
+        NvnRange **win = __atomic_load_n(&h->win, __ATOMIC_ACQUIRE);
+        for (uint32_t w = 0; win && w < h->nwin; w++) {
+            const NvnRange *e = __atomic_load_n(&win[w], __ATOMIC_ACQUIRE);
+            if (e && gpu >= e->gpu && gpu - e->gpu + size <= e->hi - e->lo &&
+                e->lo + (gpu - e->gpu) + size <= h->size) {
+                return h->cpu + e->lo + (gpu - e->gpu);
+            }
+        }
+    }
+    return NULL;
+}
+
 /* --- readbacks the CPU reads (gpu_readback_cached) ----------------------------------
  *
  * A texture copied into a CPU-cached pool made for it: the pool has a GPU
@@ -1116,8 +1149,8 @@ static bool rb_attr(uint8_t *mem, uint64_t size, bool cached)
     return true;
 }
 
-/* A texture copy of n bytes to GPU address dst was recorded. Only pools with
-   one GPU memory block over all of them (o2n_nvn_gpu_to_cpu). Nothing with
+/* A texture copy of n bytes to GPU address dst was recorded, into a pool's
+   whole block or a partial one (o2n_nvn_gpu_to_cpu_any). Nothing with
    gpu_readback_cached off: no entry, so rb_submitted, rb_finished and
    rb_pool_gone (g_rb_live 0) do nothing and log nothing either. */
 static void rb_recorded(uint64_t dst, uint64_t n)
@@ -1125,7 +1158,7 @@ static void rb_recorded(uint64_t dst, uint64_t n)
     if (!g_rb_on) {
         return;
     }
-    const uint8_t *c = n >= RB_MIN_BYTES ? o2n_nvn_gpu_to_cpu(dst, n) : NULL;
+    const uint8_t *c = n >= RB_MIN_BYTES ? o2n_nvn_gpu_to_cpu_any(dst, n) : NULL;
     const NvnPoolHost *h = NULL;
     uint32_t slot = 0;
     for (uint32_t i = 0, ptop = nvn_pools_top(); c && !slot && i < ptop; i++) {
