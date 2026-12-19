@@ -1131,6 +1131,8 @@ def read_spin_sleep(path):
     if v not in ("on", "off"):
         die("%s: spin_sleep must be on or off" % at)
     return v
+
+
 def read_memory_budget(path):
     """The profile's 'memory_game_budget_mib = <MiB>' value (0 or 512 to
     16384), or None."""
