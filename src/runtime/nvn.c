@@ -3565,6 +3565,7 @@ static bool nvnMemoryPoolInitialize(NvnPool *p, const NvnPoolBuilder *b)
     h->gpu = 0;
     h->warned = false;
     h->cmdmem = false;
+    h->parts = false;
     h->vp = NULL;
     h->alias = 0;
     h->alias_off = 0;
