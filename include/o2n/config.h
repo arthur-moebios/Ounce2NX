@@ -14,6 +14,7 @@
 #include <stdint.h>
 
 #include "o2n/flowhalf.h"
+#include "o2n/foggrid.h"
 #include "o2n/patch.h"
 #include "o2n/peek.h"
 #include "o2n/pgate.h"
@@ -1184,6 +1185,31 @@ typedef struct {
     uint32_t light_cap_offset;
     bool has_light_cap_offset;
     uint32_t light_cap_bad_line;
+    /* gpu_fog_grid = off | 50 to 90 | alternate (off): a game's fog volumes
+       hold this percentage of the cells the game asked for, each way, so
+       the compute passes that fill them every frame and the shaders that
+       sample them do less (o2n/foggrid.h, nvn_dk.c fog_fill). alternate: 70
+       and the game's own in turns, with the frame pacing summaries
+       (fog_grid_alternate). Where the grid is comes from four more keys,
+       into fog_layout (O2nFogLayout):
+         gpu_fog_grid_cells = <x> <y> <z>   the volumes' size in cells
+         gpu_fog_grid_fog = <slot> <vector>.<abc> <vector>
+         gpu_fog_grid_env = <slot> <vector>.<abc> <vector>
+             the fog and environment uniform buffers: the compute slot the
+             filling shaders have them at, the vector of the depth range
+             with the components (x, y, z, w) of its near and far ends and
+             power, the vector of the scale (its x, y and z)
+         gpu_fog_grid_shaders = start <key> ... | fill <key> ... |
+                                after <slot> <key> ...   (lines add up)
+       fog_grid_line: the gpu_fog_grid line. A bad line of any sets
+       fog_grid_bad_line; the boot refuses, and refuses a gpu_fog_grid
+       other than off without cells, both buffers and a start or fill
+       shader. */
+    uint32_t fog_grid; /* the percentage, 0 off */
+    uint32_t fog_grid_alternate;
+    uint32_t fog_grid_line;
+    O2nFogLayout fog_layout;
+    uint32_t fog_grid_bad_line;
     /* caller_priority = current | own (own): the priority a game thread
        gets back after a wait for the graphics service thread, during which
        it runs a step higher (gfx.c boost_caller). own: the one the game gave
