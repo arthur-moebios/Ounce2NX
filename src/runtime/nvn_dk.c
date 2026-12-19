@@ -15191,6 +15191,13 @@ static inline __attribute__((always_inline)) bool rec_tail(NvnQueueHost *q, uint
  * texture's format (Zelda's is E5BGR9, which a 2D engine copy moves as raw
  * bits: false colours in the fork's EVT121). The same picture without the
  * detail the network adds. The dispatches before it in the pass still run.
+ *
+ * The game's shader may also change the encoding on the way: Zelda's read
+ * sqrt(linear) E5BGR9 (or sRGB) and write c * c, linear from sRGB, or sRGB
+ * from sqrt(linear). The resize does the same with the key's transfer from
+ * the profile (a ":<transfer>" after it); without it, a linear target kept
+ * sqrt(linear) and the sRGB swapchain applied gamma twice to the scene
+ * (WhiteCoreWebUI, the fork's PR #14).
  * Only the image needs to be registered (for the dispatch's size): the
  * resize reads the texture's size on the GPU. */
 #include "upnn_csh_dksh.h"
@@ -15200,18 +15207,24 @@ static inline __attribute__((always_inline)) bool rec_tail(NvnQueueHost *q, uint
 #define UPSC_PAR 0x100u /* one parameter block (a uniform buffer's alignment) */
 static uint32_t g_upsc_mode; /* 0 off, 1 bilinear, 2 edge */
 static uint64_t g_upsc_keys[O2N_UPSCALE_STANDIN_MAX];
+static uint8_t g_upsc_xfer[O2N_UPSCALE_STANDIN_MAX]; /* 0 none, 1 sqrt-linear, 2 srgb-linear,
+                                                        3 sqrt-srgb (the shaders' Par.xfer.x) */
 static uint32_t g_upsc_n;
 static uint64_t g_upsc_runs, g_upsc_refused; /* since the last frame pacing summary */
 static uint32_t g_upsc_errs, g_upsc_lines;
 static DkShader g_upsc_sh[2];   /* 0 the bilinear resize, 1 the edge-following one */
 static uint8_t g_upsc_state[2]; /* 0 not made yet, 1 ready, 2 failed */
 
-void o2n_nvn_set_upscale_standin(uint32_t mode, const uint64_t *keys, uint32_t n)
+void o2n_nvn_set_upscale_standin(uint32_t mode, const uint64_t *keys, const uint8_t *xfer,
+                                 uint32_t n)
 {
     if (n > O2N_UPSCALE_STANDIN_MAX) {
         n = O2N_UPSCALE_STANDIN_MAX;
     }
     memcpy(g_upsc_keys, keys, n * sizeof(keys[0]));
+    for (uint32_t i = 0; i < n; i++) {
+        g_upsc_xfer[i] = xfer[i] <= 3 ? xfer[i] : 0;
+    }
     g_upsc_n = n;
     g_upsc_mode = n ? mode : 0;
     /* Before the device is made, which starts the ring after them. */
@@ -15224,12 +15237,12 @@ static bool upsc_listed(NvnShader *s)
         s->upsc = 1;
         for (uint32_t i = 0; i < g_upsc_n; i++) {
             if (g_upsc_keys[i] == s->key) {
-                s->upsc = 2;
+                s->upsc = (uint8_t)(2 + i);
                 break;
             }
         }
     }
-    return s->upsc == 2;
+    return s->upsc >= 2;
 }
 
 static bool upsc_ready(uint32_t k)
@@ -15294,7 +15307,7 @@ static bool upsc_sampler_linear(const NvnReplayState *rs, uint64_t handle)
    queue's list holds (cs_use). */
 static DkGpuAddr upsc_params(NvnQueueHost *q, const uint32_t *w)
 {
-    static uint32_t have[UPSC_KEPT / UPSC_PAR][4];
+    static uint32_t have[UPSC_KEPT / UPSC_PAR][8];
     if (!g_c0_ring) {
         return 0;
     }
@@ -15333,6 +15346,7 @@ static bool upsc_run(NvnQueueHost *q, NvnReplayState *rs, NvnShader *cs)
     const NvnRegEntry *de = NULL;
     const NvnTexHost *dh = NULL;
     uint32_t kind = 0;
+    const uint32_t xfer = g_upsc_xfer[cs->upsc - 2];
     if (ns >= NVN_STAGES || cs->ntex < 1 || cs->nimg < 1) {
         why = "the shader has no texture or no image binding";
     } else {
@@ -15363,10 +15377,11 @@ static bool upsc_run(NvnQueueHost *q, NvnReplayState *rs, NvnShader *cs)
         lvl = dh->cut ? (lvl > dh->cut ? lvl - dh->cut : 0) : lvl;
         dw = dh->width >> lvl ? dh->width >> lvl : 1;
         dhh = dh->height >> lvl ? dh->height >> lvl : 1;
-        uint32_t w[4] = {dw, dhh, 0, 0};
+        /* Par: the size or the edge's map, then xfer (each shader's Par). */
+        uint32_t w[8] = {dw, dhh, 0, 0, xfer, 0, 0, 0};
         if (kind) {
             const float f[4] = {1.0f / (float)dw, 1.0f / (float)dhh, UPSC_ALONG, UPSC_SHARP};
-            memcpy(w, f, sizeof(w));
+            memcpy(w, f, sizeof(f));
         }
         par = upsc_params(q, w);
         if (!par) {
@@ -15391,10 +15406,12 @@ static bool upsc_run(NvnQueueHost *q, NvnReplayState *rs, NvnShader *cs)
             s_key = cs->key;
             s_dst = de->slot + 1u;
             s_kind = kind;
+            static const char *const k_xn[] = {"none", "sqrt-linear", "srgb-linear",
+                                               "sqrt-srgb"};
             O2N_INFO("NVN: gpu_upscale_standin: shader %016lx runs %s resize to image %u "
-                     "(%ux%u, NVN format 0x%x)",
+                     "(%ux%u, NVN format 0x%x, transfer %s)",
                      (unsigned long)cs->key, kind ? "an edge-following" : "a bilinear",
-                     (unsigned)(ih & 0xFFFFFu), dw, dhh, dh->format);
+                     (unsigned)(ih & 0xFFFFFu), dw, dhh, dh->format, k_xn[xfer]);
         }
     }
     g_upsc_runs++;

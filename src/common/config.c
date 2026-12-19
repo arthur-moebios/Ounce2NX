@@ -309,6 +309,48 @@ static bool parse_key16(const char *v, uint64_t *key, const char **end)
     return true;
 }
 
+/* gpu_upscale_standin_shaders: <key>[:<transfer>] ..., spaces, tabs or
+   commas between; false on a bad key or transfer, more than 64 keys in
+   all, or none on the line. */
+static bool upscale_standin_add(const char *v, O2nGameInfo *gi)
+{
+    static const char *const k_xfer[] = {"none", "sqrt-linear", "srgb-linear", "sqrt-srgb"};
+    bool any = false;
+    for (;;) {
+        while (*v == ' ' || *v == '\t' || *v == ',') {
+            v++;
+        }
+        if (!*v) {
+            return any;
+        }
+        size_t n = 0;
+        while (v[n] && v[n] != ' ' && v[n] != '\t' && v[n] != ',') {
+            n++;
+        }
+        char w[32];
+        if (n >= sizeof(w) || gi->upscale_standin_n >= 64) {
+            return false;
+        }
+        memcpy(w, v, n);
+        w[n] = 0;
+        v += n;
+        int x = 0;
+        char *colon = strchr(w, ':');
+        if (colon) {
+            *colon = 0;
+            x = lookup(colon + 1, k_xfer, 4);
+        }
+        uint64_t key;
+        const char *end;
+        if (x < 0 || !parse_key16(w, &key, &end) || *end) {
+            return false;
+        }
+        gi->upscale_standin_keys[gi->upscale_standin_n] = key;
+        gi->upscale_standin_xfer[gi->upscale_standin_n++] = (uint8_t)x;
+        any = true;
+    }
+}
+
 /* An "@<option> " prefix at *v: false when it names no option declared
    above; else true, with *opt the option's index + 1 (0 without a prefix)
    and *v past the prefix and its blanks. */
@@ -1583,10 +1625,7 @@ bool o2n_game_info_load(O2nGameInfo *gi, const char *path)
                 gi->upscale_standin_bad_line = lineno;
             }
         } else if (strcmp(key, "gpu_upscale_standin_shaders") == 0) {
-            if ((!o2n_bisect_add_keys(val, gi->upscale_standin_keys, &gi->upscale_standin_n,
-                                      64) ||
-                 !*val) &&
-                !gi->upscale_standin_bad_line) {
+            if (!upscale_standin_add(val, gi) && !gi->upscale_standin_bad_line) {
                 gi->upscale_standin_bad_line = lineno;
             }
         } else if (strcmp(key, "gpu_bisect_ms") == 0) {

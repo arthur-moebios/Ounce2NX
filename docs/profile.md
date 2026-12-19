@@ -189,6 +189,23 @@ added; a dispatch that does not fit (no image bound, an image not
 registered) runs as it is, and the log says why. Without the lines, or with
 `gpu_upscale_standin = off`, every dispatch runs as before.
 
+An upscaler may also change how its colours are encoded between what it
+reads and what it writes; the resize must then do the same, or the picture
+comes out too light or too dark (Zelda's read sqrt(linear) or sRGB: without
+the transfer the whole scene got gamma twice). A key can name it after a
+colon:
+
+```
+gpu_upscale_standin_shaders = <key>:sqrt-linear <key>:srgb-linear <key>:sqrt-srgb <key>
+```
+
+`none` (the default, a key without a colon): written as read;
+`sqrt-linear`: the texture holds the square root of linear colour, the
+image linear (squared); `srgb-linear`: sRGB to linear; `sqrt-srgb`: the
+square root of linear to sRGB. The runtime's log names each shader's
+transfer the first time it runs; the game's own shader code shows which one
+it does before its store.
+
 ## Several updates
 
 A profile can cover more than one update of a game. Each update gets a

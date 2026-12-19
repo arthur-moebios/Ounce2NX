@@ -19,8 +19,30 @@ layout(local_size_x = 8, local_size_y = 8) in;
 layout(binding = 0) uniform sampler2D src;
 layout(binding = 0, rgba8) uniform writeonly image2D dst;
 layout(binding = 0, std140) uniform Par {
-    vec4 map; // xy: 1 / the image's size; z: strength along the edge (0 to 1); w: sharpening (0 to 1.5)
+    vec4 map;   // xy: 1 / the image's size; z: strength along the edge (0 to 1); w: sharpening (0 to 1.5)
+    uvec4 xfer; // x: the output transfer (xfer_out)
 };
+
+// The output transfer the game's shader applies (the profile's ":<transfer>"
+// after its key): 0 none, 1 sqrt-linear (the texture holds sqrt(linear): c * c),
+// 2 srgb-linear, 3 sqrt-srgb (sqrt(linear) to sRGB).
+vec3 xfer_out(vec3 c, uint mode)
+{
+    c = max(c, vec3(0.0));
+    if (mode == 1u) {
+        return c * c;
+    }
+    if (mode == 2u) {
+        vec3 hi = pow(max((c + 0.055) * (1.0 / 1.055), vec3(0.04045)), vec3(2.4));
+        return mix(hi, c * (1.0 / 12.92), lessThan(c, vec3(0.04045)));
+    }
+    if (mode == 3u) {
+        vec3 l = c * c;
+        vec3 hi = 1.055 * pow(max(l, vec3(0.0031308)), vec3(1.0 / 2.4)) - 0.055;
+        return mix(hi, l * 12.92, lessThan(l, vec3(0.0031308)));
+    }
+    return c;
+}
 
 void main()
 {
@@ -45,5 +67,5 @@ void main()
         vec3 a = textureLod(src, uv + t, 0.0).rgb + textureLod(src, uv - t, 0.0).rgb;
         o += (0.5 * a - c) * (map.z * len * len);
     }
-    imageStore(dst, p, vec4(min(max(o, mn), mx), 1.0));
+    imageStore(dst, p, vec4(xfer_out(min(max(o, mn), mx), xfer.x), 1.0));
 }

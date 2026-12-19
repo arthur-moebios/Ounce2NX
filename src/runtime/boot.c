@@ -1802,7 +1802,8 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
     }
     if (gi->upscale_standin_bad_line) {
         FAIL("%s line %u: gpu_upscale_standin must be off, bilinear or edge, and "
-             "gpu_upscale_standin_shaders 16-digit compute shader keys (%u in all)",
+             "gpu_upscale_standin_shaders 16-digit compute shader keys, each with an optional "
+             ":none, :sqrt-linear, :srgb-linear or :sqrt-srgb (%u in all)",
              O2N_GAME_INFO_NAME, gi->upscale_standin_bad_line, O2N_UPSCALE_STANDIN_MAX);
     }
     if (gi->upscale_standin && !gi->upscale_standin_n) {
@@ -2784,7 +2785,7 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
     }
     if (gi->upscale_standin) {
         o2n_nvn_set_upscale_standin(gi->upscale_standin, gi->upscale_standin_keys,
-                                    gi->upscale_standin_n);
+                                    gi->upscale_standin_xfer, gi->upscale_standin_n);
         O2N_INFO("%s: the dispatches of %u upscaler shader(s) run a %s resize "
                  "(gpu_upscale_standin)",
                  O2N_GAME_INFO_NAME, gi->upscale_standin_n,

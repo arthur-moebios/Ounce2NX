@@ -1041,17 +1041,25 @@ def read_skip(path):
     return keys
 
 
+UPSCALE_STANDIN_XFER = ("none", "sqrt-linear", "srgb-linear", "sqrt-srgb")
+
+
 def read_upscale_standin(path):
     """The profile's 'gpu_upscale_standin = off|bilinear|edge' value and its
-    'gpu_upscale_standin_shaders = <key> ...' keys (docs/profile.md); (None, [])
-    without."""
+    'gpu_upscale_standin_shaders = <key>[:<transfer>] ...' keys, each as written
+    (docs/profile.md); (None, []) without."""
     keys = []
     for at, v in read_key_lines(path, "gpu_upscale_standin_shaders"):
         words = v.replace(",", " ").split()
-        if not words or any(len(w) != 16 or any(c not in "0123456789abcdefABCDEF" for c in w)
-                            for w in words):
+        for w in words:
+            k, sep, x = w.partition(":")
+            if len(k) != 16 or any(c not in "0123456789abcdefABCDEF" for c in k) or \
+                    (sep and x not in UPSCALE_STANDIN_XFER):
+                die("%s: gpu_upscale_standin_shaders takes 16-digit compute shader keys, each"
+                    " with an optional :%s" % (at, ", :".join(UPSCALE_STANDIN_XFER)))
+        if not words:
             die("%s: gpu_upscale_standin_shaders takes 16-digit compute shader keys" % at)
-        keys += [w.lower() for w in words]
+        keys += [w[:16].lower() + w[16:] for w in words]
     if len(keys) > 64:
         die("%s: gpu_upscale_standin_shaders lists %d keys (64 at most)" % (path, len(keys)))
     lines = read_key_lines(path, "gpu_upscale_standin")
@@ -2170,8 +2178,8 @@ def ini_text(profile, exefs=None):
                  "# (docs/profile.md).\n")
         if us:
             info += "gpu_upscale_standin = %s\n" % us
-        info += "".join("gpu_upscale_standin_shaders = %s\n" % " ".join(ukeys[i:i + 16])
-                        for i in range(0, len(ukeys), 16))
+        info += "".join("gpu_upscale_standin_shaders = %s\n" % " ".join(ukeys[i:i + 8])
+                        for i in range(0, len(ukeys), 8))
         print("game.ini: gpu_upscale_standin = %s with %d shader(s)" % (us or "off", len(ukeys)))
     marks = read_marks(profile)
     if marks:
