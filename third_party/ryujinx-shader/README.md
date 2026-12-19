@@ -196,6 +196,20 @@ Marked `Ounce2NX:` in the code.
   than the 65,472 TGSI can index, and uam refused them. The helper's name,
   arguments and shared-memory block are unchanged, so nxnative's Metal
   build, which replaces its body, is not affected.
+- `IGpuAccessor.cs`, `Translation/Transforms/TexturePass.cs`: a host query,
+  `QueryHostSupportsNonConstantSampleOffset` (default: the answer of
+  `QueryHostSupportsNonConstantTextureOffset`), for one offset from a
+  register on a lookup other than a gather. GLSL's `texelFetchOffset`,
+  `textureOffset`, `textureLodOffset` and `textureGradOffset` take a
+  constant offset only, so uam refused such shaders ("parameter `in
+  offset' must be a constant expression"); only `textureGatherOffset` takes
+  a register. o2n_xlate answers false for GLSL, so upstream's emulation adds
+  the offset to the coordinates instead. That is exact for a texel fetch.
+  For a sample it is an approximation: the offset is divided by the
+  texture's size at the level `textureQueryLod` gives in pixel shaders, and
+  at the base level in other stages (also when the lookup names a level),
+  so it can land on other texels than the hardware's offset would. Constant
+  offsets and gathers are not changed.
 
 ## How it is used
 
