@@ -2827,6 +2827,42 @@ pacing windows, fewer hitch frames, replay ns a record nearer 370; and no more f
 
 **Result.** Not tested yet.
 
+### Fix pack "best" (12-20, no run yet)
+
+**Before.** 13 of the 45 mesh shaders `--hoist` kept for 209a-hoist came out worse than the card's
+with the toolchain of the day. 11 of them (0207d344 and ten others capped at 128 registers) were
+EVT179's modules: the uam of then (f285b2e5483e516e) rebuilds them byte for byte from EVT179's GLSL,
+and today's uam spills more on the same GLSL (0207d344: 1424 bytes a thread, today 1504). The change
+that does it is ce2cf37fe60d815e (fork, 12-19): an aligned o2nGlobalLoad2/3/4 is one 64- or 128-bit
+load, which needs 2 or 4 aligned registers at once and spills more under a cap. The other two,
+1ee364da and 9df44c88, are older than EVT179's caps: the card has them without one (188 registers, no
+spills), maxregs.txt capped them at 128 (432 bytes of spills).
+
+**Change.** uam takes `O2N_UAM_RAW_SCALAR` (raw loads one word a channel, as before ce2cf37f; uam
+0db9ba44f537de19; without it every module is as before). `tools/shaders/o2n_variants.py` compiles a
+shader that spills that way too, and with hoist the hoisted text in both ways, and keeps the cheapest
+(fewer spill bytes, then fewer registers); o2n_meshbuild.py and o2n_shbuild.py both use it. Hoist now
+works on main() too, so shaders.ini's new `shaders` line (fast flat-raw one-probe hoist: the forms the
+card's vertex, pixel and compute shaders have had since EVT206, plus hoist) builds every stage that
+way. maxregs.txt no longer caps 1ee364da and 9df44c88. `tools/shaders/o2n_bestof.py` takes the card's
+pack and today's build of its keys and keeps, entry by entry, the cheaper module (spills, then
+registers, then code), headers byte for byte the card's.
+
+shaders.fix.pack.best (o2n-v015-out/fixpacks, summary beside it) is 209a-hoist with 1536 of 7899
+modules replaced: 237 vertex, 668 pixel, 558 compute, 73 mesh. Spill bytes a thread over the pack
+464,960 -> 422,256 (pixel 31,568 -> 288, compute 784 -> 96, mesh 432,608 -> 421,872), registers
+662,768 -> 557,189 (pixel 246,714 -> 168,181), code 241.9 -> 223.6 MB. Most of the pixel shader
+gain is hoist: ca63d362 is 255 registers and 192 bytes a thread as written, 105 and none hoisted
+(291 values alive at once in its GLSL, 93 after). 11 of the 13 mesh shaders above now beat the card
+(0207d344 1296, d00c020b 1024); 1ee364da/9df44c88 come out at 192 registers without spills and keep
+the card's 188. The grass 3fa631a8: 112 -> 96. Only modules change: the runtime and profile.ini do not.
+
+**Questions for a run.** Same route as 209a-hoist: the mesh cost lines of the changed mesh shaders
+(0207d344, 1f2fb115, 7c1ec235, d00c020b, the 1552/1568-byte group e85675e0...) and of the grass,
+the colour pass's time, and any picture change (none expected: every form has the same results).
+
+**Result.** Not tested yet.
+
 ### Fix pack 209a-hoist on EVT216 (12-20)
 
 **Change.** The card's fixpack209a with 32 mesh shaders rebuilt with `--hoist` (o2n_hoist.py):
