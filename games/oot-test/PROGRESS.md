@@ -2986,6 +2986,46 @@ profile that turns it Off on battery, unplug: the fog stays as booted until the 
 
 **Result.** Not tested yet.
 
+### Water 2 (no run yet)
+
+**Why.** zelda/next on the console (12-21, drs:720, fog Off): the orange outlines over Zora's River
+and Lake Hylia are still there with the quad-uniform shadowed-light loop. That fix rested on cells of
+22.5 pixels cutting quads in two. In the 12-21 videos the lines lie on a grid of 32 render pixels
+(x 64, 96, 128, 192 ... 320, y 160, 192, 224) and on wobbly edges (the depth slices): the pixel
+shaders take the cell from gl_FragCoord x c3[18].zw x 32 x 18, and c3[18].zw is 1/1024 x 1/576 (the
+output), so at 720x405 the scene uses 22.5 x 12.7 of the 32 x 18 cells, each 32 pixels, and no x
+or y cell edge cuts a quad. That fix could not change them.
+
+**What the frames show.** A line is about one quad wide, outside the cell it rings (Lake Hylia, 25.7 s:
+the cell 320-352 x 160-192 with hot pixels at 318-319, 352-353 and rows 158-159; Zora's River, 29 s:
+rows 222-223 over cells of the row from 224). Red and green full, blue 0 after the tone map, darker
+red just inside, and a wide red glow. Issue #27: nothing at 960x540 (share 1.0); at 720x405 and
+below the same, and at 427x240 whole cells white over water and ground, the picture red. Only the
+water's pass (15) draws them at 720: the ground under the same glow has no line. Ruled out: the fog
+volumes (Off), the resize and the edge blend after the tone map (each keeps a pixel within its
+neighbours), the call/return stack (nesting 7 at most),
+the first loop (its results only darken: sun shadow and reflection occlusion).
+
+**Likely cause, not proven.** Of what the water shader does, only its two cluster loops change at
+those edges, and only the second adds light (its specular, per light, from the cluster's list). A
+light whose factor comes out infinite or not a number (or past what the RG11B10F scene target holds)
+gives exactly that colour: the tone map's colour matrix turns infinity into full red and green and
+not-a-number blue into 0, and the bloom spreads it. Why the lists at shares below 1 hand such a light
+to those cells is still open: the list builder (compute c109d8aafce9a7f3, one thread a cluster, a
+tile's opaque depth from storage buffer 0) and the pixel shaders map cells to the screen with their
+own constants, which only a log of both can compare.
+
+**Change.** Swaps 0e0e0e0e0e0e0050 to 0057 replace 0015 to 001c for the same eight shaders
+(`patches/92-water-outlines.ini`), on top of them: in the second loop a light whose factor is not
+a number, infinite or past 65000 is left out, and the colour written is kept finite (else 0). The
+transform is in the shaders' header comments. Fix pack 226-water2 = 225-water-fog plus the eight
+(7913 entries byte for byte, 0015 to 001c kept so the old lines still load); game.ini: the eight
+swap lines. No runtime change.
+
+**Questions for a run.** At drs:720, Zora's River and Lake Hylia with Navi near the water: outlines
+and the red glow gone, or still there (then the light is not infinite but bright and finite, and the
+lists themselves are wrong); at 427x240 the white cells. Navi's own glint on the water as at 960x540.
+
 ### zelda/next (no run yet)
 
 **What it is.** One test build that puts the Zelda branches and the runtime-wide fixes from the

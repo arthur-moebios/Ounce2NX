@@ -1,16 +1,13 @@
-// Replacement for Zelda's pixel shader 2f407711b4a6f52d, one of the Model shaders with
-// two cluster loops (the water's, in the scene's pass 15, and a few other
-// see-through surfaces). The first loop walks the cluster's list of shadowed
-// lights and takes up to 69 shadow-map taps with implicit level of detail.
-// The cluster grid is 32 x 18 cells of 22.5 x 22.5 pixels at 720x405, so half
-// of its cell edges cut 2x2 quads in two, and where the two cells hold
-// different lights the halves of such a quad leave the loop after different
-// turns: the taps of the lanes still inside take their derivatives from lanes
-// that left. Likely the bright outlines on the water, along cell edges around
-// a light (Navi's), in rectangles, L and U shapes. Here every quad takes the
-// cluster of its first lane (a light's cell edge moves by at most a pixel)
-// and the taps read level 0 (the shadow maps are render targets of one
-// level). The second loop (no taps) and everything else is the game's.
+// Replacement for Zelda's pixel shader 2f407711b4a6f52d (water and other see-through Model shaders
+// with two cluster loops; base: the quad-uniform shadowed-light loop of 0e0e0e0e0e0e001b).
+// Added: in the second cluster loop, a light whose factor is not a number, infinite or
+// past 65000.0 (more than the R11G11B10 scene target holds) is left out, and the colour
+// written is kept finite (not a number or infinite: 0). The bright red-orange outlines on
+// the water at scene sizes below 960x540 sit on the cells of this loop's cluster grid
+// (32 x 32 pixels at 720x405) and their colour (red and green full, blue 0 after the tone
+// map) is what an infinite or not-a-number value gives there, not a light's colour: likely
+// such a value from this loop (the only part of the shader that changes at those cells and
+// adds light; the first loop only darkens). Not yet proven on the console.
 #version 450 core
 #extension GL_ARB_gpu_shader_int64 : enable
 #extension GL_ARB_bindless_texture : require
@@ -116,6 +113,11 @@ layout (location = 14) in vec4 in_attr14;
 
 layout (location = 0) out vec4 out_attr0;
 
+
+float o2n_fin(float v)
+{
+    return abs(v) <= 65000.0 ? v : 0.0;
+}
 
 void main()
 {
@@ -3981,7 +3983,9 @@ void main()
                 temp_1309 = clamp(0.0 + temp_1298, 0.0, 1.0) + temp_1276;
                 temp_1310 = temp_1307 * temp_1277;
                 temp_1311 = temp_915 * (1.0 / max(fma(fma(temp_915 * temp_915, temp_1297, (-(temp_1297))), temp_1297, 1.0), 9.99999997E-07)) * (temp_915 * (1.0 / max(fma(fma(temp_915 * temp_915, temp_1297, (-(temp_1297))), temp_1297, 1.0), 9.99999997E-07))) * 0.318309873 * max(0.0, 1.0 / fma(temp_1306, temp_1279, temp_1305) * (1.0 / fma(temp_1306, temp_1278, temp_1305)) * 0.25) * temp_1279;
+                temp_1311 = abs(temp_1311) <= 65000.0 ? temp_1311 : 0.0;
                 temp_1312 = temp_1275 * 0.318309873;
+                temp_1312 = abs(temp_1312) <= 65000.0 ? temp_1312 : 0.0;
                 temp_1313 = temp_1307 * temp_1281;
                 temp_1314 = temp_1282 * temp_1313;
                 temp_1315 = fma(temp_1308, (-(temp_913)) + temp_923, temp_913) * temp_1311 * (temp_1299 * temp_1313);
@@ -4101,6 +4105,7 @@ void main()
         temp_1383 = clamp(fma(temp_1369, temp_1380, fma(temp_1368, temp_1379, temp_1367 * temp_1378)), 0.0, 1.0);
         temp_1384 = exp2(temp_1383 * fma(temp_1383, -5.55472994, -6.98316002));
         temp_1385 = temp_1382 * (temp_1377 * (1.0 / max(fma(temp_1381, fma(temp_1381, temp_1377 * temp_1377, (-(temp_1381))), 1.0), 9.99999997E-07)) * (temp_1377 * (1.0 / max(fma(temp_1381, fma(temp_1381, temp_1377 * temp_1377, (-(temp_1381))), 1.0), 9.99999997E-07))) * 0.318309873 * max(0.0, 1.0 / fma(temp_1376, temp_1382, temp_1373) * (1.0 / fma(temp_1376, clamp((-(temp_1339)) + ((-(temp_1338)) + (-(temp_1337))), 0.0, 1.0), temp_1373)) * 0.25));
+        temp_1385 = abs(temp_1385) <= 65000.0 ? temp_1385 : 0.0;
         temp_1364 = temp_1374 * (max(0.0, fma(temp_316, temp_469, fma(temp_315, temp_454, fma(temp_300, 0.282094806, temp_313 * temp_448)))) * 3.14159274 * (fma((-(temp_913)) + temp_923, temp_1384, temp_913) * temp_1385));
         temp_1365 = temp_1374 * (max(0.0, fma(temp_321, temp_469, fma(temp_333, temp_454, fma(temp_309, 0.282094806, temp_310 * temp_448)))) * 3.14159274 * (fma((-(temp_918)) + temp_923, temp_1384, temp_918) * temp_1385));
         temp_1366 = temp_1374 * (max(0.0, fma(temp_347, temp_469, fma(temp_334, temp_454, fma(temp_325, 0.282094806, temp_342 * temp_448)))) * 3.14159274 * (fma((-(temp_917)) + temp_923, temp_1384, temp_917) * temp_1385));
@@ -4290,9 +4295,9 @@ void main()
     }
     temp_1509 = temp_1507;
     temp_1510 = temp_1508;
-    out_attr0.x = intBitsToFloat(temp_1509);
-    out_attr0.y = intBitsToFloat(temp_1510);
-    out_attr0.z = intBitsToFloat(temp_1506);
+    out_attr0.x = o2n_fin(intBitsToFloat(temp_1509));
+    out_attr0.y = o2n_fin(intBitsToFloat(temp_1510));
+    out_attr0.z = o2n_fin(intBitsToFloat(temp_1506));
     out_attr0.w = temp_191.w * (fp_c5.data[26].w * fp_c4.data[6].x);
     return;
 }
