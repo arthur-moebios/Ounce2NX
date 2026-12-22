@@ -1,0 +1,96 @@
+[Instalar base 1/3 (ligar as 3, depois desligar)]
+false
+[Instalar base 2/3 (ligar as 3, depois desligar)]
+false
+[Instalar base 3/3 (liga o gancho, depois desligar)]
+false
+[Viajar: Floresta Kokiri]
+false
+[Viajar: Campo de Hyrule]
+false
+[Viajar: Vila Kakariko]
+false
+[Viajar: Mercado]
+false
+[Viajar: Castelo de Hyrule (crianca)]
+false
+[Viajar: Castelo de Ganon (adulto, fora)]
+false
+[Viajar: Bosque Perdido]
+false
+[Viajar: Prado Sagrado]
+false
+[Viajar: Lago Hylia]
+false
+[Viajar: Cemiterio]
+false
+[Viajar: Trilha da Montanha da Morte]
+false
+[Viajar: Cratera da Montanha da Morte]
+false
+[Viajar: Cidade Goron]
+false
+[Viajar: Rio Zora]
+false
+[Viajar: Dominio Zora]
+false
+[Viajar: Fonte Zora]
+false
+[Viajar: Vale Gerudo]
+false
+[Viajar: Fortaleza Gerudo (so adulto)]
+false
+[Viajar: Deserto Assombrado]
+false
+[Viajar: Colosso do Deserto]
+false
+[Viajar: Arvore Deku (dentro)]
+false
+[Viajar: Caverna dos Dodongos]
+false
+[Viajar: Barriga do Jabu-Jabu]
+false
+[Viajar: Templo da Floresta]
+false
+[Viajar: Templo do Fogo]
+false
+[Viajar: Templo da Agua]
+false
+[Viajar: Templo das Sombras]
+false
+[Viajar: Templo do Espirito]
+false
+[Viajar: Fundo do Poco]
+false
+[Viajar: Caverna de Gelo]
+false
+[Viajar: Campo de Treino Gerudo]
+false
+[Viajar: Castelo de Ganon (dentro)]
+false
+[Trocar idade (com um destino ligado)]
+false
+[Hora do dia +3h (ZL+ZR+Direita)]
+false
+[Voo livre (enquanto ligado)]
+false
+[Velocidade 1.5x (andando)]
+false
+[Velocidade 2x (andando)]
+false
+[Velocidade 3x (andando)]
+false
+[Vida infinita]
+false
+[Rupias 200 (carteira de inicial)]
+false
+[Rupias 500 (carteira de media)]
+false
+[Rupias 1000 (carteira de grande)]
+false
+[Itens para explorar (ZL+ZR+R3)]
+false
+[Todo o equipamento 1/2 (so ligar)]
+false
+[Todo o equipamento 2/2 (so ligar)]
+false

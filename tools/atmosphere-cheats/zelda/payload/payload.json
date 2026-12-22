@@ -1,0 +1,97 @@
+{
+ "base": 63201760,
+ "mailbox": {
+  "CMD_AGE": 2,
+  "CMD_FLY": 4,
+  "CMD_ITEMS": 5,
+  "CMD_TIME": 3,
+  "CMD_TRAVEL": 1,
+  "MB_AE_STATE": 804,
+  "MB_AE_TTL": 800,
+  "MB_AGE_DONE": 98,
+  "MB_AGE_TTL": 93,
+  "MB_ALIVE": 80,
+  "MB_BANC_A": 160,
+  "MB_BANC_C": 128,
+  "MB_BOOT": 240,
+  "MB_CMD": 4,
+  "MB_CTRL": 24,
+  "MB_DEST": 128,
+  "MB_EVNAME": 976,
+  "MB_FLYSPEED": 20,
+  "MB_FLY_ACTOR": 48,
+  "MB_FLY_ON": 32,
+  "MB_FLY_TICK": 56,
+  "MB_HOUR": 36,
+  "MB_ITEMS": 288,
+  "MB_KEYS": 8,
+  "MB_LOCK": 0,
+  "MB_RUPEES": 84,
+  "MB_SENT": 816,
+  "MB_SIZE": 1000,
+  "MB_SPEED": 16,
+  "MB_START": 192,
+  "MB_STATUS": 76,
+  "MB_TARGET": 64,
+  "MB_TP_TICK": 40,
+  "MB_TTL": 88,
+  "MB_TTL_FLY": 89,
+  "MB_TTL_LIFE": 90,
+  "MB_TTL_RUPEE": 91,
+  "MB_TTL_SPEED": 88,
+  "MB_TV_DONE": 97,
+  "MB_TV_KEY": 96,
+  "MB_TV_TTL": 92
+ },
+ "sections": {
+  "allequip": [
+   63204664,
+   648
+  ],
+  "core": [
+   63201760,
+   1760
+  ],
+  "mod_fly": [
+   63204168,
+   496
+  ],
+  "mod_items": [
+   63203720,
+   304
+  ],
+  "mod_life": [
+   63204024,
+   80
+  ],
+  "mod_rupee": [
+   63204104,
+   64
+  ],
+  "mod_speed": [
+   63203520,
+   112
+  ],
+  "mod_time": [
+   63203632,
+   88
+  ]
+ },
+ "symbols": {
+  "AE_LIST": 75809024,
+  "AE_MBPTR": 63205304,
+  "AE_PREFIX": 65011421,
+  "AE_STRBASE": 63176704,
+  "CAVE": 63201760,
+  "MBPTR": 63203512,
+  "ae_hook": 63204664,
+  "mod_fly": 63204168,
+  "mod_items": 63203720,
+  "mod_life": 63204024,
+  "mod_rupee": 63204104,
+  "mod_time": 63203632,
+  "zc_hook": 63201760,
+  "zc_speed1": 63203520,
+  "zc_speed2": 63203576
+ }
+}

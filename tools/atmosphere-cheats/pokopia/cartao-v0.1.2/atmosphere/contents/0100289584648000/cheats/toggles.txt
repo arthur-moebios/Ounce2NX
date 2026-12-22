@@ -1,0 +1,32 @@
+[Bolsa: todos os itens x99]
+false
+[Bolsa: x99 so onde ja tem 2 ou mais]
+false
+[Moedas 999999]
+false
+[PP sempre cheio]
+false
+[Corrida 1.25x]
+false
+[Corrida 1.5x]
+false
+[Corrida 2x]
+false
+[Corrida normal (desfaz)]
+false
+[Coleta 2x]
+false
+[Coleta 3x]
+false
+[Coleta normal (desfaz)]
+false
+[Texto na hora]
+false
+[Texto normal (desfaz)]
+false
+[Criar sem gastar materiais]
+false
+[Criar sem ter materiais]
+false
+[Criar normal (desfaz)]
+false
