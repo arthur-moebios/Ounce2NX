@@ -217,7 +217,8 @@ typedef struct {
        SESS_FS: its "fsp-srv" session, whose clones it shares (fs_clone).
        SESS_AOC: its "aoc:u" session (and clones) while DLC is served
        (aoc_command).
-       SESS_BSD: its "bsd:s" or "bsd:u" session, whose clones it shares too. */
+       SESS_BSD: its "bsd:s" or "bsd:u" session, whose clones it shares too
+       while bsd_share_sessions is on. */
     uint8_t kind;
     /* SESS_FS, SESS_BSD: game references to this session beyond the first, one per
        clone the runtime answered with the same handle. Closing one of them
@@ -2821,7 +2822,7 @@ bool o2n_ipc_clip_file_read(uint32_t handle, void *msg, size_t cap, O2nIpcSendFn
    runtime serves fsp-srv 200). A close of a shared session (the close
    request and the CloseHandle that follows) drops one reference. The last
    one closes it for real.
-   bsd:s and bsd:u the same way. The system's socket service, bsdsocket,
+   bsd:s and bsd:u the same way, with bsd_share_sessions = on only. The system's socket service, bsdsocket,
    has a fixed number of sessions for all programs, and when it has none
    left it aborts and takes the whole console to the fatal screen. Zelda:
    Ocarina of Time's SDK opens bsd:s and clones it 9 times: 10 sessions in
@@ -2829,7 +2830,15 @@ bool o2n_ipc_clip_file_read(uint32_t handle, void *msg, size_t cap, O2nIpcSendFn
    This sharing only keeps the game from using up bsdsocket's sessions;
    it does not open, allow or make any network use. Socket calls on the one
    session are queued by the kernel, so a blocking call holds the game's
-   other socket calls back until it returns. */
+   other socket calls back until it returns. The SDK makes the clones so
+   that they can run side by side, hence the key and its default, off. */
+static bool g_bsd_share; /* bsd_share_sessions, set at boot */
+
+void o2n_ipc_set_bsd_share(bool on)
+{
+    g_bsd_share = on;
+}
+
 static bool fs_clone(O2nIpcCall *c, void *msg, size_t cap, bool bsd)
 {
     uint32_t h = c->handle, refs = 0;
@@ -3244,8 +3253,8 @@ void o2n_ipc_end(O2nIpcCall *c, uint32_t kernel_rc, void *msg, size_t cap, int t
                 sess_set_kind(h, SESS_FS);
             } else if (o2n_strcmp(c->sm_name, "aoc:u") == 0 && dlc_served()) {
                 sess_set_kind(h, SESS_AOC);
-            } else if (o2n_strcmp(c->sm_name, "bsd:s") == 0 ||
-                       o2n_strcmp(c->sm_name, "bsd:u") == 0) {
+            } else if (g_bsd_share && (o2n_strcmp(c->sm_name, "bsd:s") == 0 ||
+                                       o2n_strcmp(c->sm_name, "bsd:u") == 0)) {
                 sess_set_kind(h, SESS_BSD);
             }
         } else if (!resp.domain) {
